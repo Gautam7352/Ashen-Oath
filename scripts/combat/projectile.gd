@@ -1,24 +1,32 @@
 extends Area3D
 
-## Fast 3D projectile used by Skeleton Archers, Cultist Mages, Boss volleys,
-## and ranged player spells (with optional soft-homing and high-contrast visuals).
+## Stylized 3D projectile used by Skeleton Archers, Cultist Mages, Boss volleys,
+## and Crossbow/Wand/Staff/Spell attacks.
+## Combines CC0 KayKit arrow.gltf for arrows/bolts with glowing crystal/halo magic bolts,
+## reliable player-group targeting, optional soft-homing, and hit callback support.
 
 const SlashVFXScript := preload("res://scripts/visuals/slash_vfx.gd")
+const ARROW_MODEL := "res://assets/models/kaykit/weapons/arrow.gltf"
 
 var direction: Vector3 = Vector3.FORWARD
 var speed: float = 14.0
 var damage: int = 12
+var stagger_dmg: float = 15.0
+var stagger: float = 15.0
 var from_enemy: bool = true
 var attacker_name: String = "Skeleton Archer"
 var color: Color = Color(1.0, 0.42, 0.22)
 var life: float = 2.6
-var stagger: float = 15.0
 var hit_radius: float = 1.15
 var homing_rad_per_sec: float = 0.0
 
 var _target: Node3D = null
+var _on_hit_cb: Callable = Callable()
 
 
+## Flexible backwards-compatible setup supporting both call signatures:
+## - (dir, spd, dmg, enemy_shot, src_name, col, proj_kind: String, stagger: float, on_hit_cb: Callable)
+## - (dir, spd, dmg, enemy_shot, src_name, col, target_node: Node3D, stagger_dmg: float, homing_deg_per_sec: float)
 func setup(
 	dir: Vector3,
 	spd: float,
@@ -26,9 +34,9 @@ func setup(
 	enemy_shot: bool,
 	src_name: String,
 	col: Color,
-	target_node: Node3D = null,
-	stagger_dmg: float = 15.0,
-	homing_deg_per_sec: float = 0.0
+	arg7: Variant = "magic",
+	arg8: float = 15.0,
+	arg9: Variant = null
 ) -> void:
 	var flat_dir: Vector3 = Vector3(dir.x, 0.0, dir.z)
 	if flat_dir.length_squared() < 0.0001:
@@ -39,61 +47,81 @@ func setup(
 	from_enemy = enemy_shot
 	attacker_name = src_name
 	color = col
-	_target = target_node
-	stagger = maxf(0.0, stagger_dmg)
-	homing_rad_per_sec = deg_to_rad(maxf(0.0, homing_deg_per_sec))
+	stagger_dmg = maxf(0.0, arg8)
+	stagger = stagger_dmg
 	hit_radius = 1.15 if from_enemy else 1.35
+
+	var proj_kind := "magic"
+	_target = null
+	_on_hit_cb = Callable()
+	homing_rad_per_sec = 0.0
+
+	if arg7 is String:
+		proj_kind = arg7
+	elif arg7 is Node3D:
+		_target = arg7 as Node3D
+
+	if arg9 is Callable:
+		_on_hit_cb = arg9
+	elif arg9 is float or arg9 is int:
+		homing_rad_per_sec = deg_to_rad(maxf(0.0, float(arg9)))
+
 	rotation.y = atan2(direction.x, direction.z)
-	_build_visual()
+	_build_visual(proj_kind)
 
 
-func _build_visual() -> void:
-	# Bright glowing core for instant figure-ground readability
+func _build_visual(proj_kind: String) -> void:
+	if proj_kind == "arrow" and ResourceLoader.exists(ARROW_MODEL):
+		var arrow: Node3D = load(ARROW_MODEL).instantiate()
+		arrow.scale = Vector3(1.25, 1.25, 1.25)
+		arrow.rotation_degrees.y = 180.0
+		add_child(arrow)
+		return
+
+	# Elongated glowing shard bolt with translucent halo & motion tail for high readability
 	var core := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.20 if from_enemy else 0.22
-	sm.height = sm.radius * 2.0
-	core.mesh = sm
+	var pm := PrismMesh.new()
+	pm.size = Vector3(0.24, 0.62, 0.24)
+	core.mesh = pm
+	core.rotation_degrees.x = 90.0
 	var cmat := StandardMaterial3D.new()
-	cmat.albedo_color = color.lerp(Color.WHITE, 0.45)
+	cmat.albedo_color = color.lerp(Color.WHITE, 0.35)
 	cmat.emission_enabled = true
 	cmat.emission = color
-	cmat.emission_energy_multiplier = 3.6
+	cmat.emission_energy_multiplier = 3.4
 	cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	core.material_override = cmat
 	add_child(core)
 
-	# Outer translucent halo shell so fast projectiles pop over dark stone floors
 	var halo := MeshInstance3D.new()
 	var hm := SphereMesh.new()
-	hm.radius = 0.34 if from_enemy else 0.36
+	hm.radius = 0.32 if from_enemy else 0.34
 	hm.height = hm.radius * 2.0
 	halo.mesh = hm
 	var hmat := StandardMaterial3D.new()
-	hmat.albedo_color = Color(color.r, color.g, color.b, 0.34)
+	hmat.albedo_color = Color(color.r, color.g, color.b, 0.28)
 	hmat.emission_enabled = true
 	hmat.emission = color
-	hmat.emission_energy_multiplier = 1.6
+	hmat.emission_energy_multiplier = 1.5
 	hmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	hmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	halo.material_override = hmat
 	add_child(halo)
 
-	# Tapered motion tail aligned behind the projectile
 	var tail := MeshInstance3D.new()
 	var tm := CylinderMesh.new()
 	tm.top_radius = 0.02
-	tm.bottom_radius = 0.16
+	tm.bottom_radius = 0.14
 	tm.height = 0.95
 	tm.radial_segments = 8
 	tail.mesh = tm
-	tail.rotation.x = -PI * 0.5
-	tail.position = Vector3(0.0, 0.0, -0.52)
+	tail.rotation_degrees.x = 90.0
+	tail.position = Vector3(0.0, 0.0, -0.55)
 	var tmat := StandardMaterial3D.new()
-	tmat.albedo_color = Color(color.r, color.g, color.b, 0.46)
+	tmat.albedo_color = Color(color.r, color.g, color.b, 0.42)
 	tmat.emission_enabled = true
 	tmat.emission = color
-	tmat.emission_energy_multiplier = 2.0
+	tmat.emission_energy_multiplier = 1.8
 	tmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	tmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	tail.material_override = tmat
@@ -172,8 +200,10 @@ func _physics_process(delta: float) -> void:
 			var ex: float = global_position.x - enemy_node.global_position.x
 			var ez: float = global_position.z - enemy_node.global_position.z
 			if (ex * ex + ez * ez) <= hit_radius * hit_radius:
-				if enemy_node.has_method("apply_damage"):
-					enemy_node.apply_damage(damage, stagger, global_position, false)
+				if _on_hit_cb.is_valid():
+					_on_hit_cb.call(enemy_node)
+				elif enemy_node.has_method("apply_damage"):
+					enemy_node.apply_damage(damage, stagger_dmg, global_position, false)
 				if fx_parent != null:
 					SlashVFXScript.spawn_burst(fx_parent, global_position, color, 6, 2.8)
 				queue_free()

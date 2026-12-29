@@ -158,7 +158,7 @@ static func _build_graveyard(h: Node3D) -> void:
 	_solid_fence(h, c + Vector3(-29.2, 0, 14.0), Vector3(0.5, 3.0, 6.0), 0.0)
 	_solid_fence(h, c + Vector3(-23.0, 0, 11.8), Vector3(0.5, 3.0, 1.6), 0.0)
 	_solid_fence(h, c + Vector3(-23.0, 0, 16.2), Vector3(0.5, 3.0, 1.6), 0.0)
-	_npc(h, c + Vector3(-26.2, 0, 14.0), "npc_smith", 1.55)
+	_npc(h, c + Vector3(-26.2, 0, 14.0), "npc_tomas", 1.12)
 	var cage_gate := _gate(h, "cage_gate", "cage_key", 0, "Ser Tomas's Cage", c + Vector3(-23.0, 0, 14.0), 90.0)
 	_prop(h, c + Vector3(-21.2, 1.0, 14.0), "gate_cage_gate", "[E] Unlock Cage (Cage Key)")
 	_prop(h, c + Vector3(-25.0, 1.0, 14.0), "npc_tomas", "[E] Talk to Ser Tomas")
@@ -388,6 +388,7 @@ static func _solid_stone_barrier(h: Node3D, pos: Vector3, sz: Vector3) -> void:
 	mi.mesh = bm
 	mi.material_override = TexFactory.get_material("crypt_stone", Vector3(maxf(1.0, sz.x / 4.0), 1.0, 1.0))
 	b.add_child(mi)
+	b.add_to_group("occluder")
 	_zr(h).add_child(b)
 
 

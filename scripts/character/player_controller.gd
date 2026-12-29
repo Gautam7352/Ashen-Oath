@@ -1,12 +1,12 @@
 extends CharacterBody3D
 
 ## Full Shadowborn-feel ARPG Player Controller driving an articulated 3D HeroRig:
-## - 3-hit melee combo chain (combo_1 -> combo_2 -> leaping combo_3!)
-## - Hold-to-Charge Heavy Spin Cleave (real Shadowborn mechanic!)
-## - Dash-roll tumble with i-frames + afterimage ring
-## - Live weapon mesh morph (Steel Longsword <-> glowing violet Phantom Fang)
-## - Dynamic Takedown Finisher with hitstop + camera zoom punch + shockwave!
-## - Breakable crate/urn smashing, 4 cross-class active skills, AudioManager SFX!
+## - 3-hit melee combo chain (combo_1 -> combo_2 -> leaping combo_3, directional cleave!)
+## - Hold-to-Charge Heavy Spin Cleave (real Shadowborn mechanic + radial charge signal!)
+## - Dash-roll tumble with generous 0.42s i-frames + afterimage + Frost-Step chill
+## - 140ms input buffer, attack-recovery dash cancel, Dual-Stick / Arcade / PC input adapter
+## - Basic ranged attacks (Crossbow/Wand/Staff & caster bolts with soft lock-on when aim_assist)
+## - Dynamic Takedown Finisher with 0.42s i-frames + hitstop + camera zoom punch + shockwave!
 
 signal hud_updated(state: Dictionary)
 signal combat_log(message: String)
@@ -17,6 +17,7 @@ signal impact_feel(shake: float, hitstop_sec: float, zoom: float)
 signal play_sfx(sfx_name: String)
 signal combo_changed(count: int)
 signal summon_thrall_requested(pos: Vector3)
+signal charge_progress(ratio: float)
 
 const DamagePipelineScript := preload("res://scripts/combat/damage_pipeline.gd")
 const StatsComponentScript := preload("res://scripts/character/stats_component.gd")
@@ -24,6 +25,7 @@ const MultiClassScript := preload("res://scripts/character/multi_class_manager.g
 const LootSystemScript := preload("res://scripts/loot/loot_system.gd")
 const HeroRigScript := preload("res://scripts/visuals/hero_rig.gd")
 const SlashVFXScript := preload("res://scripts/visuals/slash_vfx.gd")
+const InputAdapterScript := preload("res://scripts/character/input_adapter.gd")
 const ProjectileScript := preload("res://scripts/combat/projectile.gd")
 const FXFactoryScript := preload("res://scripts/visuals/fx_factory.gd")
 
@@ -63,6 +65,7 @@ var stats
 var multiclass
 var loot
 var hero_rig
+var input_adapter
 var origin_class: String = "vanguard"
 
 var level: int = 1
@@ -74,17 +77,20 @@ var max_mana: int = 80
 var current_mana: int = 80
 var max_potions: int = 3
 var potion_charges: float = 3.0
+var potion_refill_mult: float = 1.0
 var is_dead: bool = false
 var input_blocked: bool = false
+var last_attacker_name: String = "The Dark"
 
 var weapons: Array[Dictionary] = [
-	{"name": "Iron Longsword", "damage_type": "physical", "base_damage": 40.0, "stagger": 24.0, "life_drain_pct": 0.0},
-	{"name": "Phantom Fang", "damage_type": "ethereal", "base_damage": 38.0, "stagger": 20.0, "life_drain_pct": 6.0},
+	{"name": "Iron Longsword", "damage_type": "physical", "base_damage": 40.0, "stagger": 24.0, "life_drain_pct": 0.0, "model_key": "sword_1handed", "weapon_category": "melee_1h"},
+	{"name": "Phantom Fang", "damage_type": "ethereal", "base_damage": 38.0, "stagger": 20.0, "life_drain_pct": 6.0, "model_key": "dagger", "weapon_category": "melee_1h"},
 ]
 var active_weapon_idx: int = 0
 var skill_cooldowns: Dictionary = {}
 
 var heirloom_bonus_dmg: float = 0.0
+var shatter_bonus_dmg: float = 0.0
 var _combo_step: int = 0
 var _combo_reset_timer: float = 0.0
 var _hit_combo_count: int = 0
@@ -93,6 +99,8 @@ var _charge_time: float = 0.0
 var _is_charging: bool = false
 var _charge_windup_shown: bool = false
 var _charge_ready_notified: bool = false
+var _afterimage_timer: float = 0.0
+var _footstep_timer: float = 0.0
 
 var _is_dodging: bool = false
 var _dodge_timer: float = 0.0
@@ -129,10 +137,11 @@ func _ready() -> void:
 	multiclass = MultiClassScript.new()
 	loot = LootSystemScript.new()
 	loot.create_starter_items()
+	input_adapter = InputAdapterScript.new()
 
 	hero_rig = HeroRigScript.new()
 	hero_rig.archetype = origin_class
-	hero_rig.position = Vector3(0, -1.0, 0) # Ground hero feet directly at floor y=0!
+	hero_rig.position = Vector3(0, -1.0, 0)
 	add_child(hero_rig)
 
 	_lock_reticle = FXFactoryScript.make_ground_ring(0.95, Color(1.0, 0.82, 0.34, 0.55))
@@ -140,6 +149,7 @@ func _ready() -> void:
 	_lock_reticle.visible = false
 	add_child(_lock_reticle)
 
+	sync_equipped_weapons()
 	recompute_stats(true)
 	_emit_hud()
 
@@ -158,21 +168,38 @@ func _input(event: InputEvent) -> void:
 		_last_mouse_move_msec = Time.get_ticks_msec()
 
 
+func sync_equipped_weapons() -> void:
+	if loot:
+		weapons = [loot.get_weapon_slot(0), loot.get_weapon_slot(1)]
+		if "active_weapon_slot" in loot:
+			loot.active_weapon_slot = active_weapon_idx
+	active_weapon_idx = clampi(active_weapon_idx, 0, weapons.size() - 1)
+	var w: Dictionary = weapons[active_weapon_idx]
+	if hero_rig:
+		var oh_key := ""
+		if loot and loot.equipped_armor.has("offhand"):
+			oh_key = String(loot.equipped_armor["offhand"].get("model_key", ""))
+		if hero_rig.has_method("set_equipment_visuals"):
+			hero_rig.set_equipment_visuals(String(w.get("model_key", "sword_1handed")), String(w.get("damage_type", "physical")), oh_key)
+		else:
+			hero_rig.set_weapon_visual(String(w.get("damage_type", "physical")))
+
+
 func preview_origin_class(arch: String) -> void:
 	origin_class = arch
 	if hero_rig:
 		hero_rig.build_archetype(arch)
-		hero_rig.set_weapon_visual(weapons[active_weapon_idx]["damage_type"])
+		sync_equipped_weapons()
 
 
 func set_origin_class(arch: String) -> void:
 	origin_class = arch
 	if hero_rig:
 		hero_rig.build_archetype(arch)
-		hero_rig.set_weapon_visual(weapons[active_weapon_idx]["damage_type"])
 	if multiclass:
 		multiclass.reset_for_class(arch)
-		recompute_stats(true)
+	sync_equipped_weapons()
+	recompute_stats(true)
 
 
 func reset_hit_combo() -> void:
@@ -199,11 +226,18 @@ func set_weapon_data(slot_idx: int, item: Dictionary) -> void:
 	entry["base_damage"] = float(entry.get("base_damage", 32.0))
 	entry["stagger"] = float(entry.get("stagger", 22.0))
 	entry["life_drain_pct"] = float(entry.get("life_drain_pct", 0.0))
+	if not entry.has("model_key"):
+		entry["model_key"] = "sword_1handed"
+	if not entry.has("weapon_category"):
+		entry["weapon_category"] = "melee_1h"
 	weapons[slot_idx] = entry
-	if loot and "equipped_weapons" in loot and slot_idx < loot.equipped_weapons.size():
-		loot.equipped_weapons[slot_idx] = entry.duplicate(true)
-	if slot_idx == active_weapon_idx and hero_rig:
-		hero_rig.set_weapon_visual(entry["damage_type"])
+	if loot:
+		var slot_key := "weapon_a" if slot_idx == 0 else "weapon_b"
+		loot.equipped_armor[slot_key] = entry.duplicate(true)
+		if "equipped_weapons" in loot and slot_idx < loot.equipped_weapons.size():
+			loot.equipped_weapons[slot_idx] = loot.equipped_armor[slot_key]
+	if slot_idx == active_weapon_idx:
+		sync_equipped_weapons()
 		var col := Color(0.72, 0.40, 1.0) if entry["damage_type"] == "ethereal" else Color(1.0, 0.85, 0.35)
 		SlashVFXScript.spawn_burst(_get_vfx_parent(), global_position, col, 6, 2.2)
 	recompute_stats(false)
@@ -219,7 +253,6 @@ func recompute_stats(refill_vitals: bool = false) -> void:
 	multiclass.apply_passives_to_stats(stats)
 	loot.apply_gear_to_stats(stats)
 
-	# Note: loot.apply_gear_to_stats() already folds vitality->max_hp, focus->max_mana, agility->crit_chance.
 	max_hp = maxi(50, int(round(stats.get_stat("max_hp"))))
 	max_mana = maxi(30, int(round(stats.get_stat("max_mana"))))
 	if refill_vitals:
@@ -228,8 +261,8 @@ func recompute_stats(refill_vitals: bool = false) -> void:
 	else:
 		current_hp = mini(current_hp, max_hp)
 		current_mana = mini(current_mana, max_mana)
+	sync_equipped_weapons()
 	_emit_hud()
-
 
 
 func _capture_buffered_inputs() -> void:
@@ -278,7 +311,8 @@ func _physics_process(delta: float) -> void:
 	if not input_blocked:
 		_capture_buffered_inputs()
 
-	# Per-entity hitstop: freezes player motion/attack frames while keeping camera shake, VFX & UI live.
+	input_adapter.tick(delta)
+
 	if _hitstop_timer > 0.0:
 		_hitstop_timer = maxf(0.0, _hitstop_timer - delta)
 		velocity = Vector3.ZERO
@@ -319,7 +353,7 @@ func _physics_process(delta: float) -> void:
 			current_mana = mini(max_mana, current_mana + g)
 
 	if potion_charges < float(max_potions):
-		_potion_regen_accum += delta / 42.0
+		_potion_regen_accum += (delta / 42.0) * potion_refill_mult
 		if _potion_regen_accum >= 0.05:
 			potion_charges = minf(float(max_potions), potion_charges + _potion_regen_accum)
 			_potion_regen_accum = 0.0
@@ -344,17 +378,24 @@ func _physics_process(delta: float) -> void:
 
 	if _is_dodging:
 		_dodge_timer -= delta
+		_afterimage_timer -= delta
+		if _afterimage_timer <= 0.0 and hero_rig and hero_rig.has_method("spawn_afterimage"):
+			_afterimage_timer = 0.07
+			hero_rig.spawn_afterimage(_get_vfx_parent())
 		velocity = _dodge_dir * dodge_speed
 		if _dodge_timer <= 0.0:
 			_is_dodging = false
 	else:
-		var raw_input := Input.get_vector("move_left", "move_right", "move_up", "move_down")
-		var move_dir := Vector3(raw_input.x + raw_input.y, 0.0, raw_input.y - raw_input.x)
+		var move_dir: Vector3 = input_adapter.get_iso_move_dir()
 		var mr := 0.0
 		if move_dir.length_squared() > 0.001:
-			move_dir = move_dir.normalized()
 			mr = 1.0
-			rotation.y = lerp_angle(rotation.y, atan2(move_dir.x, move_dir.z), 14.0 * delta)
+			if not input_adapter.is_dual_stick_firing():
+				rotation.y = lerp_angle(rotation.y, atan2(move_dir.x, move_dir.z), 14.0 * delta)
+			_footstep_timer -= delta
+			if _footstep_timer <= 0.0:
+				_footstep_timer = 0.28
+				SlashVFXScript.spawn_burst(_get_vfx_parent(), global_position + Vector3(0, -0.82, 0), Color(0.68, 0.64, 0.56), 2, 1.1)
 		velocity = move_dir * move_speed * (0.45 if _is_charging else 1.0)
 		if hero_rig:
 			hero_rig.set_move_ratio(mr)
@@ -389,21 +430,34 @@ func _physics_process(delta: float) -> void:
 		_buffered_inputs_fired += 1
 		cast_active_slot(slot_to_cast)
 
-	# Priority 4: Instant tap-attack + hold-to-charge spin cleave (zero release latency!).
+	# Dual-Stick continuous manual aim & fire (zero target lock-on!)
+	if input_adapter.is_dual_stick_firing():
+		var aim_dir: Vector3 = input_adapter.get_dual_stick_aim_dir()
+		if aim_dir.length_squared() > 0.001:
+			rotation.y = lerp_angle(rotation.y, atan2(aim_dir.x, aim_dir.z), 20.0 * delta)
+		if _attack_cd_timer <= 0.0 and not _is_dodging and _takedown_timer <= 0.0:
+			perform_attack()
+		return
+
+	# Priority 4: Instant tap-attack + hold-to-charge spin cleave (zero release latency!)
 	if _buffered_attack_timer > 0.0 and not _is_dodging and _takedown_timer <= 0.0 and _attack_cd_timer <= 0.0:
 		_buffered_attack_timer = 0.0
 		_buffered_inputs_fired += 1
-		_aim_toward_cursor_or_lock(attack_range + 4.5)
+		if input_adapter.mode == "arcade":
+			_apply_arcade_soft_cone()
+		else:
+			_aim_toward_cursor_or_lock(attack_range + 4.5)
 		perform_attack()
-		if Input.is_action_pressed("attack"):
+		if Input.is_action_pressed("attack") or input_adapter.touch_attack_held:
 			_is_charging = true
 			_charge_time = 0.0
 			_charge_windup_shown = false
 			_charge_ready_notified = false
 
 	if _is_charging:
-		if Input.is_action_pressed("attack") and not _is_dodging and _takedown_timer <= 0.0:
+		if (Input.is_action_pressed("attack") or input_adapter.touch_attack_held) and not _is_dodging and _takedown_timer <= 0.0:
 			_charge_time += delta
+			charge_progress.emit(clampf(_charge_time / CHARGE_READY_THRESHOLD, 0.0, 1.0))
 			if _charge_time >= CHARGE_WINDUP_THRESHOLD and not _charge_windup_shown:
 				_charge_windup_shown = true
 				if hero_rig:
@@ -417,8 +471,46 @@ func _physics_process(delta: float) -> void:
 			_is_charging = false
 			_charge_windup_shown = false
 			_charge_ready_notified = false
+			charge_progress.emit(0.0)
 			if charged_ready and not _is_dodging and _takedown_timer <= 0.0:
 				_perform_charged_spin()
+
+
+func begin_touch_attack() -> void:
+	input_adapter.touch_attack_held = true
+	_buffered_attack_timer = INPUT_BUFFER_TTL
+
+
+func release_touch_attack() -> void:
+	input_adapter.touch_attack_held = false
+	if _is_charging:
+		release_charge_attack()
+
+
+func release_charge_attack() -> void:
+	var charged_ready: bool = _charge_time >= CHARGE_READY_THRESHOLD
+	_is_charging = false
+	_charge_windup_shown = false
+	_charge_ready_notified = false
+	charge_progress.emit(0.0)
+	if charged_ready and not _is_dodging and _takedown_timer <= 0.0:
+		_perform_charged_spin()
+
+
+func _apply_arcade_soft_cone() -> void:
+	var cands: Array[Vector3] = []
+	var nodes: Array[Node3D] = []
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.is_dead or not e.is_visible_in_tree():
+			continue
+		cands.append(e.global_position)
+		nodes.append(e)
+	var idx: int = InputAdapterScript.pick_arcade_cone_target_index(global_position, rotation.y, cands, 5.8, 30.0)
+	if idx >= 0:
+		var to_e := nodes[idx].global_position - global_position
+		to_e.y = 0.0
+		if to_e.length_squared() > 0.05:
+			rotation.y = atan2(to_e.x, to_e.z)
 
 
 func trigger_contextual_action() -> void:
@@ -438,13 +530,11 @@ func try_dodge() -> bool:
 	if _can_start_dodge_now():
 		_start_dodge()
 		return true
-	# Buffer touch/external dodge calls pressed slightly early during cooldown or active hit frame.
 	_buffered_dodge_timer = INPUT_BUFFER_TTL
 	return false
 
 
 func _start_dodge() -> void:
-	# Cancel attack recovery frames cleanly so dodge feels ultra-responsive.
 	if _attack_cd_timer > 0.0 and _attack_active_timer <= 0.0:
 		_attack_cd_timer = 0.0
 	_is_dodging = true
@@ -455,6 +545,8 @@ func _start_dodge() -> void:
 	_is_charging = false
 	_charge_windup_shown = false
 	_charge_ready_notified = false
+	_afterimage_timer = 0.02
+	charge_progress.emit(0.0)
 	var flat_vel := Vector3(velocity.x, 0.0, velocity.z)
 	_dodge_dir = flat_vel.normalized() if flat_vel.length_squared() > 0.05 else Vector3(sin(rotation.y), 0.0, cos(rotation.y))
 	if hero_rig:
@@ -476,18 +568,18 @@ func _trigger_frost_step(vfx_parent: Node) -> void:
 		if global_position.distance_to(enemy.global_position) <= FROST_STEP_RADIUS:
 			if enemy.has_method("apply_slow"):
 				enemy.apply_slow(FROST_STEP_SLOW_MULT, FROST_STEP_SLOW_DURATION)
+			elif enemy.has_method("apply_chill"):
+				enemy.apply_chill(FROST_STEP_SLOW_DURATION, FROST_STEP_SLOW_MULT)
 			elif enemy.has_method("_enter_stun"):
 				enemy._enter_stun(0.35)
 			spawn_floating_text.emit(enemy.global_position + Vector3(0, 2.0, 0), "CHILL", Color(0.48, 0.90, 1.0), false)
+	combat_log.emit("Frost-Step chilled nearby foes!")
 
 
 func swap_weapon() -> void:
 	active_weapon_idx = (active_weapon_idx + 1) % weapons.size()
-	if loot and "active_weapon_slot" in loot:
-		loot.active_weapon_slot = active_weapon_idx
+	sync_equipped_weapons()
 	var w: Dictionary = weapons[active_weapon_idx]
-	if hero_rig:
-		hero_rig.set_weapon_visual(w["damage_type"])
 	var col := Color(0.72, 0.40, 1.0) if w["damage_type"] == "ethereal" else Color(1.0, 0.86, 0.42)
 	SlashVFXScript.spawn_burst(_get_vfx_parent(), global_position + Vector3(0, 0.4, 0), col, 5, 2.0)
 	play_sfx.emit("ethereal_slash" if w["damage_type"] == "ethereal" else "swing_1")
@@ -507,13 +599,23 @@ func use_potion() -> void:
 	_emit_hud()
 
 
+func _effective_weapon_dmg(weapon: Dictionary) -> float:
+	var b := float(weapon.get("base_damage", 40.0)) + heirloom_bonus_dmg
+	if String(weapon.get("damage_type", "physical")) == "psychic":
+		b += shatter_bonus_dmg
+	return b
+
+
 func _is_ranged_basic_attack(weapon: Dictionary) -> bool:
 	if bool(weapon.get("is_ranged", false)):
+		return true
+	var w_cat := String(weapon.get("weapon_category", ""))
+	if w_cat in ["crossbow", "wand", "staff"]:
 		return true
 	if origin_class in CASTER_CLASSES:
 		return true
 	var w_name: String = String(weapon.get("name", "")).to_lower()
-	for kw in ["staff", "orb", "wand", "tome", "scepter", "rod"]:
+	for kw in ["staff", "orb", "wand", "tome", "scepter", "rod", "crossbow", "arbalest"]:
 		if w_name.find(kw) >= 0:
 			return true
 	return false
@@ -526,23 +628,25 @@ func _perform_ranged_basic_attack(weapon: Dictionary) -> void:
 	_combo_reset_timer = 0.95
 	_combo_step = (_combo_step % 3) + 1
 
-	var locked_target := _aim_toward_cursor_or_lock(CASTER_BASIC_RANGE)
+	var dual_stick: bool = input_adapter != null and bool(input_adapter.is_dual_stick_firing())
+	var locked_target: Node3D = null if dual_stick else _aim_toward_cursor_or_lock(CASTER_BASIC_RANGE)
 	var d_type: String = String(weapon.get("damage_type", "ethereal"))
+	var w_cat: String = String(weapon.get("weapon_category", ""))
 	var bolt_col := Color(0.70, 0.38, 1.0)
 	if d_type == "fire":
 		bolt_col = Color(1.0, 0.48, 0.14)
 	elif d_type == "psychic":
 		bolt_col = Color(1.0, 0.35, 0.85)
 	elif d_type == "physical":
-		bolt_col = Color(0.45, 0.82, 1.0)
+		bolt_col = Color(0.95, 0.85, 0.55) if w_cat == "crossbow" else Color(0.45, 0.82, 1.0)
 
 	var vfx_parent := _get_vfx_parent()
 	if hero_rig:
-		hero_rig.play_action("skill", 0.24)
+		hero_rig.play_action("skill" if w_cat != "crossbow" else "combo_1", 0.24)
 	SlashVFXScript.spawn_burst(vfx_parent, global_position + Vector3(0, 0.8, 0), bolt_col, 4, 1.8)
 	play_sfx.emit("ethereal_slash" if d_type in ["ethereal", "psychic"] else "swing_%d" % _combo_step)
 
-	var base_w_dmg: float = float(weapon["base_damage"]) + heirloom_bonus_dmg
+	var base_w_dmg: float = _effective_weapon_dmg(weapon)
 	_smash_nearby_breakables(attack_range)
 	_ignite_nearby_braziers(attack_range)
 	_hit_training_dummies(CASTER_BASIC_RANGE, int(round(base_w_dmg)))
@@ -554,7 +658,8 @@ func _perform_ranged_basic_attack(weapon: Dictionary) -> void:
 	var raw_proj_dmg: int = maxi(1, int(round(base_w_dmg * ratio * (1.0 + might_bonus) * (1.0 + dmg_pct))))
 
 	var dir := Vector3(sin(rotation.y), 0.0, cos(rotation.y))
-	var proj := ProjectileScript.new()
+	var proj := Area3D.new()
+	proj.set_script(ProjectileScript)
 	proj.position = global_position + Vector3(dir.x * 0.75, 0.9, dir.z * 0.75)
 	vfx_parent.add_child(proj)
 	proj.setup(
@@ -566,7 +671,7 @@ func _perform_ranged_basic_attack(weapon: Dictionary) -> void:
 		bolt_col,
 		locked_target,
 		float(weapon.get("stagger", 16.0)),
-		42.0 if aim_assist else 0.0
+		42.0 if (aim_assist and not dual_stick) else 0.0
 	)
 
 
@@ -581,23 +686,26 @@ func perform_attack() -> void:
 	_attack_active_timer = ATTACK_ACTIVE_WINDOW
 	_combo_reset_timer = 0.95
 	_combo_step = (_combo_step % 3) + 1
+	var dmg_type := String(weapon.get("damage_type", "physical"))
 	var is_finisher := (_combo_step == 3)
 	var ratio := 1.45 if is_finisher else (1.12 if _combo_step == 2 else 1.0)
 	var stag_mult := 1.5 if is_finisher else 1.0
+	var w_base := _effective_weapon_dmg(weapon)
+	var w_stag := float(weapon.get("stagger", 24.0))
+	var w_drain := float(weapon.get("life_drain_pct", 0.0))
 
 	var fwd := Vector3(sin(rotation.y), 0.0, cos(rotation.y))
-	# Collision-safe forward micro-lunge so combos stick to knocked-back enemies.
 	move_and_collide(fwd * (0.75 if is_finisher else 0.35))
 
 	if hero_rig:
 		hero_rig.play_action("combo_%d" % _combo_step, 0.28 if not is_finisher else 0.36)
-	var arc_col := Color(0.70, 0.38, 1.0) if weapon["damage_type"] == "ethereal" else (Color(1.0, 0.78, 0.28) if is_finisher else Color(0.98, 0.94, 0.80))
+	var arc_col := Color(0.70, 0.38, 1.0) if dmg_type == "ethereal" else (Color(1.0, 0.35, 0.82) if dmg_type == "psychic" else (Color(1.0, 0.78, 0.28) if is_finisher else Color(0.98, 0.94, 0.80)))
 	SlashVFXScript.spawn_slash_arc(_get_vfx_parent(), global_position, rotation.y, arc_col, attack_range * (1.0 if is_finisher else 0.78), is_finisher)
-	play_sfx.emit("ethereal_slash" if weapon["damage_type"] == "ethereal" else ("swing_heavy" if is_finisher else "swing_%d" % _combo_step))
+	play_sfx.emit("ethereal_slash" if dmg_type == "ethereal" else ("swing_heavy" if is_finisher else "swing_%d" % _combo_step))
 
 	_smash_nearby_breakables(attack_range)
 	_ignite_nearby_braziers(attack_range)
-	_hit_training_dummies(attack_range, int(round((float(weapon["base_damage"]) + heirloom_bonus_dmg) * ratio)))
+	_hit_training_dummies(attack_range, int(round(w_base * ratio)))
 
 	var reach := attack_range * (1.15 if is_finisher else 1.0)
 	var candidates: Array[Dictionary] = []
@@ -608,7 +716,6 @@ func perform_attack() -> void:
 		if dist <= reach:
 			var to_e: Vector3 = enemy.global_position - global_position
 			to_e.y = 0.0
-			# Generous ~170° forward arc (always hit if point-blank < 1.8m)
 			if to_e.length() >= 1.8 and fwd.dot(to_e.normalized()) < -0.10:
 				continue
 			candidates.append({"node": enemy, "dist": dist})
@@ -618,7 +725,7 @@ func perform_attack() -> void:
 	var hit_any := false
 	for idx in range(max_hits):
 		var target_enemy: Node3D = candidates[idx]["node"]
-		_deal_hit_to_enemy(target_enemy, float(weapon["base_damage"]) + heirloom_bonus_dmg, ratio, String(weapon["damage_type"]), float(weapon["stagger"]) * stag_mult, float(weapon["life_drain_pct"]))
+		_deal_hit_to_enemy(target_enemy, w_base, ratio, dmg_type, w_stag * stag_mult, w_drain)
 		if is_finisher and target_enemy.has_method("apply_hitstop"):
 			target_enemy.apply_hitstop(0.045)
 		hit_any = true
@@ -631,20 +738,22 @@ func _perform_charged_spin() -> void:
 	_attack_cd_timer = 0.42
 	_attack_active_timer = ATTACK_ACTIVE_WINDOW
 	var weapon: Dictionary = weapons[active_weapon_idx]
+	var w_base := _effective_weapon_dmg(weapon)
+	var dmg_type := String(weapon.get("damage_type", "physical"))
 	if hero_rig:
 		hero_rig.play_action("spin_cleave", 0.38)
-	var col := Color(0.75, 0.35, 1.0) if weapon["damage_type"] == "ethereal" else Color(1.0, 0.72, 0.22)
+	var col := Color(0.75, 0.35, 1.0) if dmg_type == "ethereal" else Color(1.0, 0.72, 0.22)
 	SlashVFXScript.spawn_slash_arc(_get_vfx_parent(), global_position, rotation.y, col, 4.8, true)
 	play_sfx.emit("swing_heavy")
 	_smash_nearby_breakables(4.8)
 	_ignite_nearby_braziers(4.8)
-	_hit_training_dummies(4.8, int(round((float(weapon["base_damage"]) + heirloom_bonus_dmg) * 2.15)))
+	_hit_training_dummies(4.8, int(round(w_base * 2.15)))
 	var hit_any := false
 	for enemy in get_tree().get_nodes_in_group("enemies"):
 		if enemy.is_dead or not enemy.is_visible_in_tree():
 			continue
 		if global_position.distance_to(enemy.global_position) <= 4.8:
-			_deal_hit_to_enemy(enemy, float(weapon["base_damage"]) + heirloom_bonus_dmg, 2.15, String(weapon["damage_type"]), float(weapon["stagger"]) * 1.8, float(weapon["life_drain_pct"]))
+			_deal_hit_to_enemy(enemy, w_base, 2.15, dmg_type, float(weapon["stagger"]) * 1.8, float(weapon["life_drain_pct"]))
 			if enemy.has_method("apply_hitstop"):
 				enemy.apply_hitstop(0.08)
 			hit_any = true
@@ -675,7 +784,8 @@ func _spawn_skill_projectiles(skill_id: String, def: Dictionary, base_dmg: float
 			angle_offset_deg = lerpf(-spread_deg, spread_deg, t)
 		var yaw := rotation.y + deg_to_rad(angle_offset_deg)
 		var dir := Vector3(sin(yaw), 0.0, cos(yaw))
-		var proj := ProjectileScript.new()
+		var proj := Area3D.new()
+		proj.set_script(ProjectileScript)
 		proj.position = global_position + Vector3(dir.x * 0.75, 0.9, dir.z * 0.75)
 		vfx_parent.add_child(proj)
 		proj.setup(dir, spd, raw_proj_dmg, false, String(def.get("name", skill_id)), s_color, locked_target, stag, homing_deg)
@@ -711,7 +821,6 @@ func cast_active_slot(slot_idx: int) -> void:
 	if float(def.get("dash_distance", 0.0)) > 0.0:
 		var fwd := Vector3(sin(rotation.y), 0.0, cos(rotation.y))
 		SlashVFXScript.spawn_burst(vfx_parent, global_position, s_color, 8, 2.8)
-		# Physics-safe dash: never tunnel through locked gates, walls, or zone boundaries!
 		move_and_collide(fwd * float(def["dash_distance"]))
 
 	if int(def.get("heal_self", 0)) > 0:
@@ -728,14 +837,13 @@ func cast_active_slot(slot_idx: int) -> void:
 	_smash_nearby_breakables(s_range)
 	_ignite_nearby_braziers(s_range)
 	var weapon: Dictionary = weapons[active_weapon_idx]
-	var base_w_dmg: float = float(weapon["base_damage"]) + heirloom_bonus_dmg
+	var base_w_dmg: float = _effective_weapon_dmg(weapon)
 	var p_ratio: float = float(def["power_ratio"]) * rank_bonus
 	_hit_training_dummies(s_range, int(round(base_w_dmg * p_ratio)))
 
 	if PROJECTILE_SKILLS.has(skill_id):
 		SlashVFXScript.spawn_burst(vfx_parent, global_position + Vector3(0, 0.8, 0), s_color, 7, 2.4)
 		_spawn_skill_projectiles(skill_id, def, base_w_dmg, p_ratio, s_color, locked_target)
-		# Point-blank rift pulse shockwave so melee-range casts feel extra impactful.
 		if skill_id == "rift_pulse":
 			SlashVFXScript.spawn_slash_arc(vfx_parent, global_position, rotation.y, s_color, 3.8, true)
 	elif bool(def.get("is_aoe", false)):
@@ -782,7 +890,6 @@ func _deal_hit_to_enemy(target: Node3D, base_dmg: float, power_ratio: float, dmg
 		dmg_type, target.armor, {}, target.is_spectral, drain_pct, dmg_pct
 	)
 	target.apply_damage(hit["final_damage"], stagger_dmg, global_position, false)
-	# Chain-Spark affix: 20% chance to arc lightning to a nearby second enemy!
 	if loot and loot.has_affix("chain_spark") and randf() < 0.20:
 		for other in get_tree().get_nodes_in_group("enemies"):
 			if other != target and not other.is_dead and other.is_visible_in_tree() and target.global_position.distance_to(other.global_position) < 6.0:
@@ -865,6 +972,7 @@ func take_damage(amount: int, attacker_name: String) -> void:
 			spawn_floating_text.emit(global_position + Vector3(0, 1.8, 0), "DODGED", Color(0.65, 0.92, 1.0), false)
 		return
 	current_hp = maxi(0, current_hp - amount)
+	last_attacker_name = attacker_name if attacker_name != "" else "The Dark"
 	if hero_rig:
 		hero_rig.flash_hit()
 	play_sfx.emit("hit_heavy")
@@ -1071,25 +1179,11 @@ func load_save_dict(data: Dictionary) -> void:
 	xp = int(data.get("xp", xp))
 	xp_needed = int(data.get("xp_needed", xp_needed))
 	active_weapon_idx = int(data.get("active_weapon_idx", active_weapon_idx)) % weapons.size()
-	if hero_rig:
-		hero_rig.set_weapon_visual(weapons[active_weapon_idx]["damage_type"])
 	if data.has("multiclass"):
 		multiclass.from_dict(data["multiclass"])
 	if data.has("loot"):
 		loot.from_dict(data["loot"])
-		if "equipped_weapons" in loot:
-			for i in range(mini(weapons.size(), loot.equipped_weapons.size())):
-				var ew: Dictionary = loot.equipped_weapons[i]
-				if not ew.is_empty():
-					var copy: Dictionary = ew.duplicate(true)
-					copy["name"] = String(copy.get("name", weapons[i].get("name", "Blade")))
-					copy["damage_type"] = String(copy.get("damage_type", "physical"))
-					copy["base_damage"] = float(copy.get("base_damage", 32.0))
-					copy["stagger"] = float(copy.get("stagger", 22.0))
-					copy["life_drain_pct"] = float(copy.get("life_drain_pct", 0.0))
-					weapons[i] = copy
 		if "active_weapon_slot" in loot:
 			loot.active_weapon_slot = active_weapon_idx
-		if hero_rig:
-			hero_rig.set_weapon_visual(weapons[active_weapon_idx]["damage_type"])
+	sync_equipped_weapons()
 	recompute_stats(true)

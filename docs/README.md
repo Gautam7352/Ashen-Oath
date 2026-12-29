@@ -14,5 +14,5 @@ Progressive-disclosure reference library for building **Ashen-Oath**, an origina
 | [technical-architecture.md](technical-architecture.md) | Data-driven engineering blueprint: runtime systems, state machines, data schemas, formulas, offline persistence, and M0–M4 milestone roadmap. | Scaffolding the engine, writing core systems, or defining data tables. |
 | [architecture.md](architecture.md) | Repository-level stack & directory layout record (Godot 4.8 Forward+ Vulkan, GDScript). | Checking committed repo tooling and directory conventions. |
 
-## Legal & Clean-Room Note
-These docs replicate **game mechanics, system architecture, pacing, and UX patterns** — not copyrighted names, dialogue, art assets, audio, or lore. All content in **Ashen-Oath** must use original IP, names, visuals, and writing.
+## Shadowborn Alignment & Original IP Policy
+Ashen-Oath uses **original IP, character/boss names, dialogue, art assets, audio, and world lore** (*The Broken Sunbell*), while **faithfully mirroring *Shadowborn*'s (`com.onemb.shadowborn`) UI/UX structure, controls (PC + Mobile Arcade/Dual-Stick, no lock-on, no native gamepad), balanced dark-and-whimsical theme tone, and 3-color loot readability (Blue Magic, Yellow-Gold Unique, Green Set)**.

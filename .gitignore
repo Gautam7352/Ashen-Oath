@@ -17,3 +17,7 @@ Thumbs.db
 # Local agent scratch (keep tracked harness files in .agent/)
 .agent/scratch/
 .agent/logs/
+.agents/
+
+# Exported binaries (attach to GitHub Releases instead of committing)
+build/

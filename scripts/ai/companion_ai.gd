@@ -32,6 +32,7 @@ func _ready() -> void:
 		inst.position = Vector3(0, -1.0, 0)
 		inst.scale = Vector3(1.02, 1.02, 1.02)
 		add_child(inst)
+		preload("res://scripts/visuals/hero_rig.gd").clean_extra_gear(inst, false)
 		_anim = inst.find_child("AnimationPlayer", true, false) as AnimationPlayer
 		_play("Idle", true)
 

@@ -96,7 +96,6 @@ fi
 AGENTS_FILE="${REPO_ROOT}/AGENTS.md"
 if [[ -f "${AGENTS_FILE}" ]]; then
     line_count="$(wc -l < "${AGENTS_FILE}" | tr -d '[:space:]')"
-    # Count trailing line without newline to match PowerShell Get-Content .Count
     if [[ -s "${AGENTS_FILE}" && -n "$(tail -c 1 "${AGENTS_FILE}")" ]]; then
         line_count=$((line_count + 1))
     fi
@@ -123,9 +122,10 @@ GODOT_BIN=""
 for candidate in \
     "$(command -v godot4 2>/dev/null || true)" \
     "$(command -v godot 2>/dev/null || true)" \
+    "${HOME}/.local/bin/godot4" \
     "${HOME}/.local/bin/godot" \
-    "/usr/local/bin/godot" \
-    "/usr/local/bin/godot4"; do
+    "/usr/local/bin/godot4" \
+    "/usr/local/bin/godot"; do
     if [[ -n "${candidate}" && -x "${candidate}" ]]; then
         GODOT_BIN="${candidate}"
         break

@@ -24,7 +24,7 @@ static func build_all(host: Node3D) -> void:
 static func _build_wastes(h: Node3D) -> void:
 	var c := Vector3(0, 0, -420)
 	C1._skirt(h, c, Color(0.24, 0.06, 0.03), 220.0) # Smoldering lava horizon skirt!
-	C1._floor(h, c + Vector3(0, -0.5, 0), Vector3(76, 1.0, 58), TexFactory.get_material("sanctum_stone", Vector3(14, 12, 1)))
+	C1._floor(h, c + Vector3(0, -0.5, 0), Vector3(76, 1.0, 58), TexFactory.get_material("wastes_basalt", Vector3(14, 12, 1)))
 	C1._bounds(h, c, 74.0, 56.0)
 	# Perimeter ruined walls, dead trees & jagged obsidian pillars!
 	C1._wall_line(h, c + Vector3(-34, 0, -27.5), Vector3(1, 0, 0), 18, 0.0)

@@ -4,12 +4,12 @@ Lean repository charter for autonomous coding agents. Keep this file **under 120
 
 ## Project Snapshot
 - **Name:** Ashen-Oath (Shadowborn-inspired dark-fantasy isometric ARPG)
-- **Stack:** **Godot 4.x (GDScript)** — chosen for agent-friendly text scenes/resources (`.tscn`/`.tres`/`.gd`) and fast headless CLI checks. Engine binary not yet installed; see `docs/architecture.md`.
-- **OS / Shell:** Windows PowerShell 5.1 (avoid bash-only syntax like `&&`, `head`, `grep`).
+- **Stack:** **Godot 4.8 (GDScript, Forward+ Vulkan)** — text scenes/resources (`.tscn`/`.tres`/`.gd`) and fast headless CLI checks; see `docs/architecture.md`.
+- **OS / Shell:** Cross-platform — Windows PowerShell (`scripts/*.ps1`) and Linux bash (`scripts/*.sh`).
 
 ## Essential Commands
-- **Bootstrap / health check:** `powershell -ExecutionPolicy Bypass -File scripts/init.ps1`
-- **Verify (required before marking work done):** `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1`
+- **Bootstrap / health check:** `powershell -ExecutionPolicy Bypass -File scripts/init.ps1` (Windows) or `bash scripts/init.sh` (Linux)
+- **Verify (required before marking work done):** `powershell -ExecutionPolicy Bypass -File scripts/verify.ps1` (Windows) or `bash scripts/verify.sh` (Linux)
 - **Feature backlog:** `.agent/feature_list.json` (read the active item only; keep edits surgical)
 - **Session handoff log:** `.agent/progress.md`
 

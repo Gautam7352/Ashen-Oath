@@ -26,22 +26,24 @@
 
 ## 3. Camera, Controls & UI/HUD
 
-### Camera
-- Fixed isometric perspective (pitch ~45°, yaw 45°), smooth follow with slight look-ahead toward movement/aim vector.
-- Micro camera shake on crits, boss slams, and takedowns (toggleable in settings).
-- No UI clutter: unobstructed center combat arena.
+### Camera (Configurable in Settings)
+- Isometric camera defaulting to **Perspective** (`pitch ~42°`, `yaw 45°`), toggleable to **Orthographic** in Settings.
+- **Scroll/Pinch Zoom** enabled by default (`0.65×–1.55×`, toggleable to fixed).
+- **Wall/Pillar Occlusion** defaults to smooth **Fade** (toggleable: `Off` / `Cutaway` / `Fade`).
+- Micro camera shake on crits, boss slams, and takedowns (toggleable in Settings).
+- Clean corner HUD: unobstructed center combat arena.
 
-### Control Schemes (Player-Selectable)
-1. **Arcade Mode (Default Mobile):** Left floating virtual stick to move; right contextual Attack button with auto-target cone, dedicated Dodge button, 3–4 Active Skill slots, Weapon Swap icon, Takedown prompt (replaces/pulses over Attack when available), Potion button.
-2. **Dual-Stick Mode:** Left stick moves, right stick aims/fires continuously (ideal for ranged/spell builds).
-3. **PC / Controller Support (Bonus):** WASD/Left Stick move, Mouse/Right Stick aim, Space dodge, LMB attack, Q/E/R/F skills, Tab weapon swap.
+### Control Schemes (Strict Shadowborn: No Lock-On, No Native Gamepad)
+1. **Arcade Mode (Mobile Default):** Left floating virtual joystick; right `ATK` button with soft ~30° forward directional cone (zero lock-on) & hold-to-charge (`0.42s`) radial spin ring, `ROLL`, `SWAP`, `POTION`, contextual Hand/Takedown glyph, and 4 radial-cooldown skills.
+2. **Dual-Stick Mode (Mobile):** Left stick moves, right stick aims manually and fires continuously while held past deadzone (including basic ranged attacks for Crossbow, Wand & Staff).
+3. **PC Mode:** `WASD`/Arrows move, `LMB`/`J` tap combo & hold (`0.42s`) charge spin, `Space` dodge roll, `Tab` swap Weapon Set A/B, `Q` potion, `E` contextual interact/takedown, `1–4` active skills, `C`/`I`/`J`/`M` modals, `T` touch toggle, `Esc` Pause/Settings. No click-to-move.
 
-### HUD Layout
-- **Top-Left:** Compact HP bar, Resource bar (Mana/Stamina/Energy), active status icons, quick Weapon Slot A/B indicator.
-- **Top-Right:** Minimap + **Secrets Counter (`2/5`)** + Pause/Menu button.
-- **Bottom-Left:** Virtual joystick (touch).
-- **Bottom-Right:** Attack (contextual Takedown ring), Dodge (cooldown arc), 4 Active Skills, Potion charges.
-- **Floating World UI:** Color-coded damage numbers (Physical white, Fire orange, Frost cyan, Ethereal violet, Psychic magenta, Crit gold/bold), enemy telegraph decals, staggered takedown icon.
+### HUD Layout (Balanced Dark & Whimsical Theme)
+- **Top-Left:** Compact HP, Mana, XP bars + Hero/Class badge + Weapon Set A/B + Gold/Keys.
+- **Top-Center:** Boss Phase/HP bar (during boss encounters).
+- **Top-Right:** Zone name, **Secrets Counter (`X/Y`)**, Fog-of-War Minimap, Pause/Settings gear icon, `[C][I][J][M]` SVG buttons, collapsible Quest Tracker.
+- **Bottom-Center (PC) / Right-Thumb Arc (Touch):** Contextual Hand interact/takedown glyph, 4 radial-cooldown Skill tiles, Potion belt charge.
+- **Floating World UI:** Color-coded damage numbers (Physical white, Ethereal violet, Psychic magenta, Crit gold/bold; toggle/scale in Settings), soft-alpha telegraph rings, pulsing gold stagger/takedown ring.
 
 ---
 

@@ -2,8 +2,8 @@ extends CharacterBody3D
 
 ## Commercial-grade Enemy & Boss AI driving real rigged KayKit Skeletons,
 ## exact-radius telegraph decals with inner fill timing & ranged aim lines,
-## multi-phase boss choreography, stagger breaks, separation steering, slow debuff,
-## and leak-free death cleanup.
+## multi-phase boss choreography, difficulty/NG+ scaling, stagger breaks,
+## separation steering, chill/slow debuff, takedown ring, and leak-free death cleanup.
 
 signal died(enemy_node: Node3D, was_takedown: bool)
 signal hp_changed(enemy_node: Node3D, current_hp: int, max_hp: int)
@@ -78,6 +78,13 @@ var _spawn_pos: Vector3 = Vector3.ZERO
 var _boss_scaled: bool = false
 var _xp_scaled: bool = false
 
+# Base stats captured after initial boss/XP tuning so Difficulty/NG+ apply_scaling() layers cleanly
+var _base_max_hp: int = 120
+var _base_attack_damage: int = 14
+var _base_attack_windup: float = 0.65
+var _base_xp_reward: int = 45
+var _base_gold_reward: int = 25
+
 # Attack telegraph & pattern state
 var _windup_total: float = 0.65
 var _active_hit_r: float = 2.6
@@ -90,7 +97,7 @@ var _phase_invuln_timer: float = 0.0
 var _stagger_immune_timer: float = 0.0
 var _hitstop_timer: float = 0.0
 
-# Slow debuff state (e.g. frost_step affix)
+# Slow / chill debuff state (frost_step affix, apply_slow, apply_chill)
 var _slow_mult: float = 1.0
 var _slow_timer: float = 0.0
 
@@ -105,6 +112,7 @@ var _death_hide_timer: float = -1.0
 var _hp_bar_root: Node3D = null
 var _hp_fill: MeshInstance3D = null
 var _prompt_label: Label3D = null
+var _takedown_ring: MeshInstance3D = null
 var _telegraph_root: Node3D = null
 var _telegraph_rim: MeshInstance3D = null
 var _telegraph_rim_mat: StandardMaterial3D = null
@@ -158,6 +166,11 @@ func _ready() -> void:
 	if not _xp_scaled:
 		_xp_scaled = true
 		xp_reward = maxi(xp_reward, int(round(float(xp_reward) * XP_REWARD_MULT)))
+	_base_max_hp = max_hp
+	_base_attack_damage = attack_damage
+	_base_attack_windup = attack_windup
+	_base_xp_reward = xp_reward
+	_base_gold_reward = gold_reward
 	current_hp = max_hp
 	current_stagger = max_stagger
 	_rig = EnemyRigScript.new()
@@ -165,6 +178,7 @@ func _ready() -> void:
 	_rig.position = Vector3(0, -1.0 if not is_boss else -1.5, 0)
 	add_child(_rig)
 	_build_telegraph_decal()
+	_build_takedown_ring()
 	if not is_boss:
 		_build_floating_hp_bar()
 	_build_interrupt_label()
@@ -199,6 +213,12 @@ func apply_slow(mult: float, duration: float) -> void:
 	_ensure_slow_ring()
 	if _slow_ring:
 		_slow_ring.visible = true
+	if _rig and _rig.has_method("set_chill_tint"):
+		_rig.set_chill_tint(true)
+
+
+func apply_chill(duration: float, speed_mult: float = 0.60) -> void:
+	apply_slow(speed_mult, duration)
 
 
 func apply_hitstop(duration: float) -> void:
@@ -207,25 +227,51 @@ func apply_hitstop(duration: float) -> void:
 	_hitstop_timer = maxf(_hitstop_timer, duration)
 
 
+func apply_scaling(hp_mult: float, dmg_mult: float, windup_mult: float, xp_mult: float, gold_mult: float, refill: bool = false) -> void:
+	if _base_max_hp <= 0:
+		_base_max_hp = max_hp
+		_base_attack_damage = attack_damage
+		_base_attack_windup = attack_windup
+		_base_xp_reward = xp_reward
+		_base_gold_reward = gold_reward
+	max_hp = maxi(1, int(round(float(_base_max_hp) * hp_mult)))
+	attack_damage = maxi(1, int(round(float(_base_attack_damage) * dmg_mult)))
+	attack_windup = maxf(0.32, _base_attack_windup * windup_mult)
+	xp_reward = maxi(1, int(round(float(_base_xp_reward) * xp_mult)))
+	gold_reward = maxi(1, int(round(float(_base_gold_reward) * gold_mult)))
+	if refill:
+		current_hp = max_hp
+	else:
+		current_hp = mini(current_hp, max_hp)
+	_refresh_hp_bar()
+
+
+func compute_boss_phase_for_hp(hp_val: int, max_hp_val: int) -> int:
+	if not is_boss or hp_val <= 0 or max_hp_val <= 0:
+		return 1
+	var pct: float = float(hp_val) / float(max_hp_val)
+	if pct <= PHASE_3_THRESHOLD:
+		return 3
+	if pct <= PHASE_2_THRESHOLD:
+		return 2
+	return 1
+
+
 func apply_persisted_hp(saved_hp: int) -> void:
 	if saved_hp <= 0:
 		is_dead = true
 		current_hp = 0
 		visible = false
 		_cancel_telegraph()
+		if _takedown_ring:
+			_takedown_ring.visible = false
 		var col := get_node_or_null("CollisionShape3D") as CollisionShape3D
 		if col:
 			col.disabled = true
 	else:
 		current_hp = mini(max_hp, saved_hp)
 		if is_boss:
-			var pct: float = float(current_hp) / float(maxi(1, max_hp))
-			if pct <= PHASE_3_THRESHOLD:
-				boss_phase = 3
-			elif pct <= PHASE_2_THRESHOLD:
-				boss_phase = 2
-			else:
-				boss_phase = 1
+			boss_phase = compute_boss_phase_for_hp(current_hp, max_hp)
 			if _rig:
 				_rig.set_phase_2(boss_phase >= 2)
 			_update_telegraph_tint()
@@ -268,9 +314,13 @@ func respawn_full() -> void:
 	_knockback_vel = Vector3.ZERO
 	if _rig:
 		_rig.build(rig_kind)
+		if _rig.has_method("set_chill_tint"):
+			_rig.set_chill_tint(false)
 	_cancel_telegraph()
 	if _slow_ring:
 		_slow_ring.visible = false
+	if _takedown_ring:
+		_takedown_ring.visible = false
 	if _interrupt_label:
 		_interrupt_label.visible = false
 	if _hp_bar_root:
@@ -293,7 +343,6 @@ func apply_damage(amount: int, stagger_dmg: float, from_pos: Vector3 = Vector3.Z
 	if is_dead:
 		return
 	if _phase_invuln_timer > 0.0:
-		# Brief spectacle roar between boss phases prevents phase-skipping bursts
 		return
 
 	current_hp = maxi(0, current_hp - amount)
@@ -312,7 +361,6 @@ func apply_damage(amount: int, stagger_dmg: float, from_pos: Vector3 = Vector3.Z
 		if push.length_squared() > 0.01:
 			_knockback_vel = push.normalized() * 5.0
 
-	# Stagger bar break (accumulated stagger; bosses gain post-stun immunity so they can't be stunlocked!)
 	if current_stagger <= 0.0 and not is_dead and not (is_boss and _stagger_immune_timer > 0.0):
 		var was_windup: bool = (_state == "windup")
 		_enter_stun(1.15 if is_boss else 1.05)
@@ -322,7 +370,6 @@ func apply_damage(amount: int, stagger_dmg: float, from_pos: Vector3 = Vector3.Z
 		if was_windup:
 			_show_interrupt_callout()
 
-	# Boss Phase 2 (<= 60%) & Phase 3 (<= 28%) transitions with brief invulnerable roar
 	if is_boss and boss_phase == 1 and current_hp > 0 and current_hp <= int(float(max_hp) * PHASE_2_THRESHOLD):
 		_trigger_boss_phase(2)
 	elif is_boss and boss_phase == 2 and current_hp > 0 and current_hp <= int(float(max_hp) * PHASE_3_THRESHOLD):
@@ -336,6 +383,8 @@ func apply_damage(amount: int, stagger_dmg: float, from_pos: Vector3 = Vector3.Z
 		_pending_summons.clear()
 		if _slow_ring:
 			_slow_ring.visible = false
+		if _takedown_ring:
+			_takedown_ring.visible = false
 		if _hp_bar_root:
 			_hp_bar_root.visible = false
 		if _prompt_label:
@@ -348,7 +397,6 @@ func apply_damage(amount: int, stagger_dmg: float, from_pos: Vector3 = Vector3.Z
 		if get_parent() != null:
 			SlashVFXScript.spawn_burst(get_parent(), global_position, burst_col, 14, 5.2)
 		died.emit(self, was_takedown)
-		# Keep collapsed skeleton visible briefly without leaking SceneTreeTimer!
 		_death_hide_timer = 2.4
 	else:
 		_refresh_hp_bar()
@@ -373,7 +421,6 @@ func _trigger_boss_phase(new_phase: int) -> void:
 		SlashVFXScript.spawn_burst(get_parent(), global_position, arc_col, 14, 5.5)
 
 	if new_phase == 2:
-		# Queue summons staggered by 0.08s so same-ms Time.get_ticks_msec() never collides in main.gd
 		summon_requested.emit(global_position + Vector3(-4.0, 0.0, 1.5), "wraith", zone_id)
 		_pending_summons.append({"pos": global_position + Vector3(4.0, 0.0, 1.5), "rig": "wraith", "zone": zone_id})
 		_summon_delay_timer = 0.08
@@ -433,6 +480,8 @@ func _physics_process(delta: float) -> void:
 			_slow_mult = 1.0
 			if _slow_ring:
 				_slow_ring.visible = false
+			if _rig and _rig.has_method("set_chill_tint"):
+				_rig.set_chill_tint(false)
 
 	if _player.get("is_dead") == true or _player.get("input_blocked") == true:
 		_cancel_telegraph()
@@ -470,7 +519,6 @@ func _physics_process(delta: float) -> void:
 			if _rig:
 				_rig.set_state("windup", 0.0)
 			var progress: float = 1.0 - clampf(_state_timer / maxf(0.01, _windup_total), 0.0, 1.0)
-			# Gently track until 65% of windup, then lock aim so dodging is fair and skill-based
 			if not _aim_locked:
 				if progress >= WINDUP_AIM_LOCK_RATIO:
 					_aim_locked = true
@@ -503,10 +551,9 @@ func _physics_process(delta: float) -> void:
 				rotation.y = lerp_angle(rotation.y, atan2(dir.x, dir.z), 8.0 * delta)
 				var spd_m: float = 1.0
 				if is_boss:
-					spd_m = 1.34 if boss_phase >= 3 else (1.22 if boss_phase == 2 else 1.0)
+					spd_m = 1.34 if boss_phase >= 3 else (1.22 if boss_phase >= 2 else 1.0)
 				var sep: Vector3 = _compute_separation()
-				var move_vec: Vector3 = dir * move_speed * spd_m * _slow_mult + sep
-				velocity = move_vec + _knockback_vel
+				velocity = dir * move_speed * spd_m * _slow_mult + sep + _knockback_vel
 				if _rig:
 					_rig.set_state("chase", 1.0)
 			else:
@@ -516,6 +563,9 @@ func _physics_process(delta: float) -> void:
 					_rig.set_state("idle", 0.0)
 
 	move_and_slide()
+	if _takedown_ring and _takedown_ring.visible:
+		var tp := 0.90 + 0.14 * sin(Time.get_ticks_msec() * 0.012)
+		_takedown_ring.scale = Vector3(tp, 0.25, tp)
 
 
 func _compute_separation() -> Vector3:
@@ -548,7 +598,7 @@ func _start_windup(to_player: Vector3) -> void:
 
 	var windup_mult: float = 1.0
 	if is_boss:
-		windup_mult = 0.78 if boss_phase >= 3 else (0.88 if boss_phase == 2 else 1.0)
+		windup_mult = 0.78 if boss_phase >= 3 else (0.88 if boss_phase >= 2 else 1.0)
 
 	if is_ranged:
 		_active_hit_r = 1.0
@@ -557,17 +607,14 @@ func _start_windup(to_player: Vector3) -> void:
 		var pattern_count: int = 3 if boss_phase >= 2 else 2
 		var pat: int = _boss_pattern_idx % pattern_count
 		if pat == 0:
-			# Overhead Slam: circular AoE with exact matching ring
 			_active_is_aoe = true
 			_active_hit_r = attack_range * (1.28 if boss_phase >= 2 else 1.05)
 			_windup_total = maxf(0.75, maxf(0.85, attack_windup) * windup_mult)
 		elif pat == 1:
-			# Sweeping Cleave: 130-deg forward cone (sidestep/flank rewarded!)
 			_active_is_aoe = false
 			_active_hit_r = attack_range * (1.22 if boss_phase >= 2 else 1.0)
 			_windup_total = maxf(0.65, maxf(0.75, attack_windup) * windup_mult)
 		else:
-			# Phase 2/3 Signature Pattern
 			if rig_kind == "boss_warden":
 				_active_is_aoe = true
 				_active_hit_r = attack_range * 1.40
@@ -577,7 +624,6 @@ func _start_windup(to_player: Vector3) -> void:
 				_active_hit_r = 1.85
 				_windup_total = maxf(0.65, 0.78 * windup_mult)
 	else:
-		# Normal enemy / miniboss directional melee swing
 		_active_is_aoe = false
 		_active_hit_r = attack_range * 1.15
 		var floor_w: float = 0.65 if is_miniboss else 0.55
@@ -602,7 +648,7 @@ func _execute_attack() -> void:
 	if _active_is_volley:
 		_execute_boss_volley()
 		_boss_pattern_idx += 1
-		_cd_timer = 0.85 if boss_phase >= 3 else (1.05 if boss_phase == 2 else 1.35)
+		_cd_timer = 0.85 if boss_phase >= 3 else (1.05 if boss_phase >= 2 else 1.35)
 		_state = "recover"
 		_state_timer = 0.35
 		return
@@ -627,7 +673,7 @@ func _execute_attack() -> void:
 
 	if is_boss:
 		_boss_pattern_idx += 1
-		_cd_timer = 0.85 if boss_phase >= 3 else (1.05 if boss_phase == 2 else 1.35)
+		_cd_timer = 0.85 if boss_phase >= 3 else (1.05 if boss_phase >= 2 else 1.35)
 		_state_timer = 0.30
 	else:
 		_cd_timer = attack_cooldown
@@ -728,7 +774,6 @@ func _update_telegraph_visual(progress: float) -> void:
 			_aim_line.scale = Vector3(1.0, 1.0, line_len)
 			_aim_line.position = Vector3(0.0, 0.15, line_len * 0.5)
 	else:
-		# Exact 1:1 visual ring radius == _active_hit_r (no phantom hitbox!)
 		if _telegraph_rim:
 			_telegraph_rim.visible = true
 			_telegraph_rim.scale = Vector3(_active_hit_r, 1.0, _active_hit_r)
@@ -745,13 +790,35 @@ func _update_telegraph_visual(progress: float) -> void:
 				_cone_indicator.position = Vector3(0.0, 0.04, _active_hit_r * 0.5)
 
 
+func _build_takedown_ring() -> void:
+	_takedown_ring = MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	var base_r := 1.85 if is_boss else 0.98
+	tm.inner_radius = base_r * 0.82
+	tm.outer_radius = base_r
+	tm.rings = 28
+	tm.ring_segments = 8
+	_takedown_ring.mesh = tm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.84, 0.22, 0.92)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.78, 0.16)
+	mat.emission_energy_multiplier = 2.6
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_takedown_ring.material_override = mat
+	_takedown_ring.position = Vector3(0, -0.92 if not is_boss else -1.42, 0)
+	_takedown_ring.scale = Vector3(1.0, 0.25, 1.0)
+	_takedown_ring.visible = false
+	add_child(_takedown_ring)
+
+
 func _build_telegraph_decal() -> void:
 	_telegraph_root = Node3D.new()
 	_telegraph_root.position = Vector3(0.0, -0.95 if not is_boss else -1.45, 0.0)
 	_telegraph_root.visible = false
 	add_child(_telegraph_root)
 
-	# Crisp outer rim locked 1:1 to exact hit radius
 	_telegraph_rim = MeshInstance3D.new()
 	var torus := TorusMesh.new()
 	torus.inner_radius = 0.92
@@ -768,7 +835,6 @@ func _build_telegraph_decal() -> void:
 	_telegraph_rim.material_override = _telegraph_rim_mat
 	_telegraph_root.add_child(_telegraph_rim)
 
-	# Inner expanding fill disc showing exact attack execution timing
 	_telegraph_fill = MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 1.0
@@ -783,7 +849,6 @@ func _build_telegraph_decal() -> void:
 	_telegraph_fill.material_override = _telegraph_fill_mat
 	_telegraph_root.add_child(_telegraph_fill)
 
-	# Forward direction indicator bar for 130-deg melee swings & boss cleaves
 	_cone_indicator = MeshInstance3D.new()
 	var cbox := BoxMesh.new()
 	cbox.size = Vector3(0.28, 0.03, 1.0)
@@ -799,7 +864,6 @@ func _build_telegraph_decal() -> void:
 	_cone_indicator.visible = false
 	_telegraph_root.add_child(_cone_indicator)
 
-	# Thin ranged aiming beam along locked trajectory
 	_aim_line = MeshInstance3D.new()
 	var abox := BoxMesh.new()
 	abox.size = Vector3(0.12, 0.03, 1.0)
@@ -898,5 +962,8 @@ func _refresh_hp_bar() -> void:
 	if _hp_fill:
 		var pct: float = clampf(float(current_hp) / float(maxi(1, max_hp)), 0.02, 1.0)
 		_hp_fill.scale.x = pct
+	var ready_td := can_be_taken_down()
 	if _prompt_label:
-		_prompt_label.visible = can_be_taken_down()
+		_prompt_label.visible = ready_td
+	if _takedown_ring:
+		_takedown_ring.visible = ready_td

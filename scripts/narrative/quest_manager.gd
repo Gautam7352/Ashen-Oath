@@ -35,6 +35,7 @@ var heirloom_bonus_dmg: float = 0.0
 var shatter_bonus_dmg: float = 0.0
 var retired_heroes: Array[Dictionary] = []
 var minimap_fog: Dictionary = {} # zone_id -> Array[int] (16 rows x 16-bit mask)
+var heirloom_weapons: Array[Dictionary] = []
 
 
 func add_key(key_id: String) -> bool:
@@ -171,6 +172,7 @@ func to_dict() -> Dictionary:
 		"shatter_bonus_dmg": shatter_bonus_dmg,
 		"retired_heroes": retired_heroes.duplicate(true),
 		"minimap_fog": minimap_fog.duplicate(true),
+		"heirloom_weapons": heirloom_weapons.duplicate(true),
 	}
 
 
@@ -232,6 +234,8 @@ func from_dict(d: Dictionary) -> void:
 			for rv in saved_fog[zid]:
 				row_arr.append(int(rv))
 			minimap_fog[String(zid)] = row_arr
+	heirloom_weapons.clear()
+	for hw in d.get("heirloom_weapons", []): heirloom_weapons.append(hw.duplicate(true))
 	state_changed.emit()
 
 
@@ -259,6 +263,10 @@ func unlock_next_zones_for_boss(boss_zone_id: String) -> Array[String]:
 	if not unlocked.is_empty():
 		state_changed.emit()
 	return unlocked
+
+
+func can_retire(player_level: int) -> bool:
+	return player_level >= 8 or boss_ch1_slain
 
 
 func retire_hero(hero_name: String, arch: String, lvl: int) -> void:

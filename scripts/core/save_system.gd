@@ -1,14 +1,15 @@
 class_name SaveSystem
 extends RefCounted
 
-## Versioned JSON persistence + Forgiving-mode Enemy HP Persistence Store.
-## Supports 100% offline saves with atomic write + .bak fallback.
+## Versioned JSON persistence (v2) + Enemy HP Persistence Store + Minimap Fog-of-War.
+## Supports 100% offline saves with automatic v1 -> v2 migration and .bak fallback.
 
-const SAVE_VERSION: int = 1
+const SAVE_VERSION: int = 2
 const DEFAULT_PATH: String = "user://ashen_oath_save.json"
 
 var enemy_hp_store: Dictionary = {} # enemy_uid -> remaining_hp
 var secrets_found: Dictionary = {} # "zone:secret_id" -> true
+var explored_cells: Dictionary = {} # zone_id -> Array of "x,y" strings
 
 
 func record_enemy_hp(enemy_uid: String, current_hp: int) -> void:
@@ -44,12 +45,30 @@ func count_secrets_in_zone(zone_id: String) -> int:
 	return c
 
 
+func mark_cell_explored(zone_id: String, cx: int, cy: int) -> bool:
+	if zone_id == "":
+		return false
+	if not explored_cells.has(zone_id):
+		explored_cells[zone_id] = []
+	var arr: Array = explored_cells[zone_id]
+	var key := "%d,%d" % [cx, cy]
+	if arr.has(key):
+		return false
+	arr.append(key)
+	return true
+
+
+func get_explored_cells(zone_id: String) -> Array:
+	return explored_cells.get(zone_id, [])
+
+
 func save_state(payload: Dictionary, path: String = DEFAULT_PATH) -> bool:
 	var wrapper := {
 		"version": SAVE_VERSION,
 		"data": payload,
 		"enemy_hp_store": enemy_hp_store.duplicate(),
 		"secrets_found": secrets_found.duplicate(),
+		"explored_cells": explored_cells.duplicate(true),
 	}
 	var json_str := JSON.stringify(wrapper, "\t")
 	if FileAccess.file_exists(path):
@@ -86,6 +105,20 @@ func load_state(path: String = DEFAULT_PATH) -> Dictionary:
 	var parsed = JSON.parse_string(text)
 	if not (parsed is Dictionary):
 		return {}
+	var ver: int = int(parsed.get("version", 1))
 	enemy_hp_store = parsed.get("enemy_hp_store", {}).duplicate()
 	secrets_found = parsed.get("secrets_found", {}).duplicate()
-	return parsed.get("data", {}).duplicate(true)
+	explored_cells = parsed.get("explored_cells", {}).duplicate(true)
+	var data: Dictionary = parsed.get("data", {}).duplicate(true)
+	if ver < 2:
+		data = _migrate_v1_to_v2(data)
+	return data
+
+
+func _migrate_v1_to_v2(data: Dictionary) -> Dictionary:
+	# Preserve legacy fields; LootSystem.from_dict() handles rarity & slot migration cleanly.
+	if not data.has("difficulty"):
+		data["difficulty"] = "medium"
+	if not data.has("oathbound"):
+		data["oathbound"] = false
+	return data
