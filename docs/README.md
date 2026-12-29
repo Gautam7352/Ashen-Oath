@@ -5,6 +5,7 @@ Progressive-disclosure reference library for building **Ashen-Oath**, an origina
 | Document | Purpose | Read When |
 | --- | --- | --- |
 | [playtest-report.md](playtest-report.md) | Live Godot 4.8 virtual playtest report: FPS telemetry, 5 P0 bugs, P1/P2 findings, screenshot audit, and prioritized fix order. | Prioritizing bug fixes and polish passes after the P1–P8 build. |
+| [quality-checklist.md](quality-checklist.md) | Exhaustive 14-section quality & production checklist grounded in *Shadowborn* strengths, player critiques, and Ashen-Oath gaps. | Auditing release readiness, player-respect rules, combat feel, and polish gates. |
 | [production-master-plan.md](production-master-plan.md) | Elaborate **P1–P8** build plan transforming the current demo into a multi-hour, story-driven commercial-quality ARPG. | Planning or starting the next milestone (`AO-009`..`AO-016`). |
 | [story-and-world-bible.md](story-and-world-bible.md) | Original **Ashen-Oath** story, *Dimming/Sunbell* twist, reactive NPC cast & dialogue, 5-chapter arc, side quests, and Heirloom legacy. | Writing dialogue, quests, lore entries, or chapter beats. |
 | [level-design-and-interactivity.md](level-design-and-interactivity.md) | **3–4x larger multi-room map schematics**, shortcut loops, interactive world props, traps, build-defining loot affixes & endgame systems. | Building maps, puzzles, traps, loot affixes, or chests. |
