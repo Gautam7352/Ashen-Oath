@@ -359,9 +359,14 @@ static func _solid_fence(h: Node3D, pos: Vector3, sz: Vector3, yaw_deg: float) -
 	for i in range(count):
 		var offset := -span * 0.5 + step * (float(i) + 0.5)
 		var fpos := Vector3(offset, -sz.y * 0.5, 0) if is_x else Vector3(0, -sz.y * 0.5, offset)
-		var f := Node3D.new()
-		if ResourceLoader.exists(H_PATH + "fence.gltf"):
-			f = load(H_PATH + "fence.gltf").instantiate()
+		var fence_path := H_PATH + "fence.gltf"
+		if not h._model_cache.has(fence_path) and ResourceLoader.exists(fence_path):
+			h._model_cache[fence_path] = load(fence_path)
+		var f: Node3D
+		if h._model_cache.has(fence_path):
+			f = (h._model_cache[fence_path] as PackedScene).instantiate()
+		else:
+			f = Node3D.new()
 		f.position = fpos
 		f.rotation_degrees.y = 0.0 if is_x else 90.0
 		f.scale = Vector3(1.15, 1.25, 1.15)

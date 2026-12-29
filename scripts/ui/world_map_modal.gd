@@ -29,21 +29,26 @@ const EDGES: Array = [
 ]
 
 var current_zone: String = "sanctuary"
+var _unlocked_ids: Array[String] = []
 
 
 func build(cur_zone: String, secret_counts: Dictionary, zone_meta: Dictionary, visited_zones: Array = [], defeated_boss_zones: Array = []) -> void:
 	current_zone = cur_zone
+	_unlocked_ids.clear()
 	custom_minimum_size = Vector2(716, 392)
 	for c in get_children():
 		c.queue_free()
 
 	for n in NODES:
-		var zid: String = n["id"]
+		var zid: String = String(n["id"])
 		var unlocked := visited_zones.is_empty() or visited_zones.has(zid) or zid == current_zone
+		if unlocked:
+			_unlocked_ids.append(zid)
 		var btn := Button.new()
 		var meta: Dictionary = zone_meta.get(zid, {})
 		var tot: int = int(meta.get("secrets_total", 0))
-		var sc: String = ("\n★ %d/%d" % [int(secret_counts.get(zid, 0)), tot]) if tot > 0 else ""
+		var found: int = int(secret_counts.get(zid, 0))
+		var sc: String = ("\n★ %d/%d" % [mini(found, tot), tot]) if tot > 0 else ""
 		var boss_tag: String = " ✓" if defeated_boss_zones.has(zid) else ""
 		var lock_tag: String = "" if unlocked else " 🔒"
 		btn.text = "%s %s%s%s%s" % [n["icon"], n["label"], boss_tag, lock_tag, sc]
@@ -54,12 +59,15 @@ func build(cur_zone: String, secret_counts: Dictionary, zone_meta: Dictionary, v
 		var is_cur := (zid == current_zone)
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = Color(0.55, 0.16, 0.18, 0.95) if is_cur else (Color(0.10, 0.11, 0.18, 0.94) if unlocked else Color(0.06, 0.06, 0.09, 0.78))
-		var border := Color(1.0, 0.84, 0.30) if is_cur else (Color(0.4, 0.4, 0.46) if not unlocked else (Color(0.86, 0.34, 1.0) if n["act"] == 3 else (Color(0.32, 0.85, 1.0) if n["act"] == 2 else Color(0.68, 0.58, 0.36))))
+		var border := Color(1.0, 0.84, 0.30) if is_cur else (Color(0.32, 0.32, 0.38) if not unlocked else (Color(0.86, 0.34, 1.0) if n["act"] == 3 else (Color(0.32, 0.85, 1.0) if n["act"] == 2 else Color(0.68, 0.58, 0.36))))
 		sb.border_color = border
-		sb.set_border_width_all(2)
+		sb.set_border_width_all(3 if is_cur else 2)
 		sb.set_corner_radius_all(8)
 		btn.add_theme_stylebox_override("normal", sb)
 		btn.add_theme_stylebox_override("disabled", sb)
+		var sb_hover := sb.duplicate() as StyleBoxFlat
+		sb_hover.bg_color = sb.bg_color.lightened(0.12)
+		btn.add_theme_stylebox_override("hover", sb_hover)
 		btn.pressed.connect(func() -> void: zone_selected.emit(zid))
 		add_child(btn)
 
@@ -76,11 +84,16 @@ func build(cur_zone: String, secret_counts: Dictionary, zone_meta: Dictionary, v
 	ret.custom_minimum_size = Vector2(275, 34)
 	ret.pressed.connect(func() -> void: retire_requested.emit())
 	add_child(ret)
+	queue_redraw()
 
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.05, 0.09, 0.88), true)
 	for e in EDGES:
+		var a_id: String = String(NODES[e[0]]["id"])
+		var b_id: String = String(NODES[e[1]]["id"])
 		var a: Vector2 = NODES[e[0]]["pos"]
 		var b: Vector2 = NODES[e[1]]["pos"]
-		draw_line(a, b, Color(0.76, 0.62, 0.30, 0.55), 3.0)
+		var both_open := _unlocked_ids.has(a_id) and _unlocked_ids.has(b_id)
+		var edge_col := Color(0.86, 0.70, 0.32, 0.75) if both_open else Color(0.32, 0.34, 0.42, 0.38)
+		draw_line(a, b, edge_col, 3.0 if both_open else 2.0)

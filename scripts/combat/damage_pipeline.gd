@@ -5,15 +5,28 @@ extends RefCounted
 ## Safe to execute in headless unit tests without a SceneTree.
 
 
+const MAX_CRIT_CHANCE: float = 0.75
+const MAX_RESISTANCE: float = 0.85
+const MIN_TYPE_MULT: float = 0.15
+const MAX_BONUS_CRIT_DMG: float = 2.0
+const MAX_LIFE_DRAIN_PCT: float = 50.0
+
+
+static func clamp_crit_chance(crit_chance: float) -> float:
+	return clampf(crit_chance, 0.0, MAX_CRIT_CHANCE)
+
+
 static func get_type_multiplier(damage_type: String, resistances: Dictionary, is_spectral: bool = false) -> float:
 	if is_spectral:
 		if damage_type == "ethereal":
 			return 1.25
+		if damage_type == "fire":
+			return 0.85
 		if damage_type != "psychic":
 			return 0.20
 
-	var res: float = float(resistances.get(damage_type, 0.0))
-	return maxf(0.10, 1.0 - res)
+	var res: float = clampf(float(resistances.get(damage_type, 0.0)), -0.50, MAX_RESISTANCE)
+	return maxf(MIN_TYPE_MULT, 1.0 - res)
 
 
 static func calculate_hit(
@@ -27,15 +40,19 @@ static func calculate_hit(
 	target_armor: float,
 	target_resistances: Dictionary = {},
 	is_target_spectral: bool = false,
-	life_drain_pct: float = 0.0
+	life_drain_pct: float = 0.0,
+	damage_pct_bonus: float = 0.0
 ) -> Dictionary:
-	var raw_damage: float = (weapon_base + skill_flat) * skill_power_ratio * (1.0 + primary_attr_bonus)
-	var crit_mult: float = (1.5 + bonus_crit_dmg) if is_crit else 1.0
+	var safe_damage_pct: float = maxf(-0.90, damage_pct_bonus)
+	var raw_damage: float = maxf(0.0, (weapon_base + skill_flat) * skill_power_ratio * (1.0 + primary_attr_bonus) * (1.0 + safe_damage_pct))
+	var safe_bonus_crit: float = clampf(bonus_crit_dmg, 0.0, MAX_BONUS_CRIT_DMG)
+	var crit_mult: float = (1.5 + safe_bonus_crit) if is_crit else 1.0
 	var type_mult: float = get_type_multiplier(damage_type, target_resistances, is_target_spectral)
 	var armor_mit: float = 1.0 if damage_type == "psychic" else 100.0 / (100.0 + maxf(0.0, target_armor))
 
 	var final_damage: int = maxi(1, int(round(raw_damage * crit_mult * type_mult * armor_mit)))
-	var heal_on_hit: float = float(final_damage) * (maxf(0.0, life_drain_pct) / 100.0)
+	var safe_drain_pct: float = clampf(life_drain_pct, 0.0, MAX_LIFE_DRAIN_PCT)
+	var heal_on_hit: float = float(final_damage) * (safe_drain_pct / 100.0)
 
 	return {
 		"raw_damage": raw_damage,

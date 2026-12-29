@@ -1,123 +1,180 @@
 #!/usr/bin/env bash
-# Ashen-Oath: Linux deterministic verification gate (mirrors scripts/verify.ps1).
-# Exits 0 only when all checks pass.
-set -euo pipefail
+# Ashen-Oath: deterministic verification gate (Linux mirror of scripts/verify.ps1).
+# Agents MUST run this before marking any feature or task complete.
+# Exits 0 only when all enabled checks pass.
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$REPO_ROOT"
+set -uo pipefail
 
-FAILURES=()
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+cd "${REPO_ROOT}"
+
+failures=()
+
 echo "== Ashen-Oath verify (Linux) =="
 
-# 1. Validate .agent/feature_list.json
-if [[ -f ".agent/feature_list.json" ]]; then
-  if command -v python3 >/dev/null 2>&1; then
-    if python3 - <<'PY'
+# 1. Validate .agent/feature_list.json is parseable and follows the default-fail contract
+FEATURE_FILE="${REPO_ROOT}/.agent/feature_list.json"
+if [[ -f "${FEATURE_FILE}" ]]; then
+    if command -v python3 >/dev/null 2>&1; then
+        val_out="$(python3 - "${FEATURE_FILE}" <<'PY'
 import json, sys
-with open(".agent/feature_list.json", "r", encoding="utf-8") as fh:
-    data = json.load(fh)
-features = data.get("features")
-if not isinstance(features, list):
-    print("Missing top-level 'features' array.", file=sys.stderr)
+
+path = sys.argv[1]
+try:
+    with open(path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+except Exception as exc:
+    print(f"feature_list.json failed to parse: {exc}")
     sys.exit(1)
+
+features = data.get("features") if isinstance(data, dict) else None
+if not isinstance(features, list):
+    print("feature_list.json is missing top-level 'features' array.")
+    sys.exit(1)
+
 allowed = {"not_started", "in_progress", "failing", "passing", "blocked"}
 seen = set()
+errs = []
 for f in features:
-    fid = (f.get("id") or "").strip()
-    if not fid or fid in seen:
-        print(f"Invalid or duplicate feature id: {fid!r}", file=sys.stderr)
-        sys.exit(1)
-    seen.add(fid)
-    st = f.get("status")
-    if st not in allowed:
-        print(f"Feature {fid} has invalid status: {st!r}", file=sys.stderr)
-        sys.exit(1)
-    if st == "passing" and not (f.get("evidence") or "").strip():
-        print(f"Feature {fid} is 'passing' without verification 'evidence'.", file=sys.stderr)
-        sys.exit(1)
-print(f"[OK] feature_list.json valid ({len(features)} features)")
+    fid = f.get("id", "") if isinstance(f, dict) else ""
+    if not isinstance(fid, str) or not fid.strip():
+        errs.append("A feature entry is missing 'id'.")
+    elif fid in seen:
+        errs.append(f"Duplicate feature id: {fid}")
+    else:
+        seen.add(fid)
+
+    status = f.get("status", "") if isinstance(f, dict) else ""
+    if status not in allowed:
+        errs.append(f"Feature '{fid}' has invalid status '{status}'.")
+
+    evidence = f.get("evidence", "") if isinstance(f, dict) else ""
+    if status == "passing" and (not isinstance(evidence, str) or not evidence.strip()):
+        errs.append(f"Feature '{fid}' is 'passing' without verification 'evidence'.")
+
+if errs:
+    for e in errs:
+        print(e)
+    sys.exit(1)
+
+print(f"COUNT={len(features)}")
 PY
-    then
-      :
+)"
+        val_rc=$?
+        if [[ ${val_rc} -ne 0 ]]; then
+            while IFS= read -r line; do
+                [[ -n "${line}" ]] && failures+=("${line}")
+            done <<< "${val_out}"
+        else
+            count="${val_out#COUNT=}"
+            echo "[OK] feature_list.json valid (${count} features)"
+        fi
+    elif command -v jq >/dev/null 2>&1; then
+        if jq -e '
+            (.features | type == "array")
+            and ((.features | map(.id) | length) == (.features | map(.id) | unique | length))
+            and all(.features[];
+                ((.id // "") | type == "string" and length > 0)
+                and (.status as $s | ["not_started","in_progress","failing","passing","blocked"] | index($s) != null)
+                and (if .status == "passing" then ((.evidence // "") | type == "string" and (gsub("^\\s+|\\s+$";"") | length > 0)) else true end)
+            )
+        ' "${FEATURE_FILE}" >/dev/null 2>&1; then
+            count="$(jq '.features | length' "${FEATURE_FILE}")"
+            echo "[OK] feature_list.json valid (${count} features)"
+        else
+            failures+=("feature_list.json failed jq schema validation.")
+        fi
     else
-      FAILURES+=("feature_list.json validation failed.")
+        failures+=("Neither python3 nor jq is available to validate .agent/feature_list.json.")
     fi
-  else
-    FAILURES+=("python3 not available to validate feature_list.json.")
-  fi
 else
-  FAILURES+=("Missing .agent/feature_list.json")
+    failures+=("Missing .agent/feature_list.json")
 fi
 
-# 2. AGENTS.md instruction budget (<= 120 lines)
-if [[ -f "AGENTS.md" ]]; then
-  LINE_COUNT="$(wc -l < AGENTS.md | tr -d ' ')"
-  if [[ "$LINE_COUNT" -gt 120 ]]; then
-    FAILURES+=("AGENTS.md has $LINE_COUNT lines (budget: <= 120).")
-  else
-    echo "[OK] AGENTS.md budget ($LINE_COUNT / 120 lines)"
-  fi
+# 2. Check AGENTS.md instruction budget (keep lean: <= 120 lines)
+AGENTS_FILE="${REPO_ROOT}/AGENTS.md"
+if [[ -f "${AGENTS_FILE}" ]]; then
+    line_count="$(wc -l < "${AGENTS_FILE}" | tr -d '[:space:]')"
+    if [[ -s "${AGENTS_FILE}" && -n "$(tail -c 1 "${AGENTS_FILE}")" ]]; then
+        line_count=$((line_count + 1))
+    fi
+    if [[ ${line_count} -gt 120 ]]; then
+        failures+=("AGENTS.md has ${line_count} lines (budget: <= 120). Move details into docs/ or .agent/workflows.md.")
+    else
+        echo "[OK] AGENTS.md budget (${line_count} / 120 lines)"
+    fi
 else
-  FAILURES+=("Missing AGENTS.md")
+    failures+=("Missing AGENTS.md")
 fi
 
-# 3. Secret-file hygiene check
-TRACKED_SECRETS="$(git ls-files 2>/dev/null | grep -E '(^|/)\.env($|\.)' | grep -vE '\.env\.example$' || true)"
-if [[ -n "$TRACKED_SECRETS" ]]; then
-  FAILURES+=("Tracked secret env file(s) detected: $TRACKED_SECRETS")
+# 3. Quick secret-file hygiene check (never track .env / keys)
+tracked_secrets="$(git ls-files 2>/dev/null | grep -E '(^|/)\.env($|\.)' | grep -vE '\.env\.example$' || true)"
+if [[ -n "${tracked_secrets}" ]]; then
+    failures+=("Tracked secret env file(s) detected: $(echo "${tracked_secrets}" | tr '\n' ' ')")
 else
-  echo "[OK] No tracked .env secret files"
+    echo "[OK] No tracked .env secret files"
 fi
 
-# 4. Godot 4.x headless checks
+# 4. Stack-specific checks: Godot 4.x (GDScript)
+PROJECT_GODOT="${REPO_ROOT}/project.godot"
 GODOT_BIN=""
-for candidate in godot4 godot "$HOME/.local/bin/godot4" "$HOME/.local/bin/godot"; do
-  if command -v "$candidate" >/dev/null 2>&1; then
-    GODOT_BIN="$(command -v "$candidate")"
-    break
-  elif [[ -x "$candidate" ]]; then
-    GODOT_BIN="$candidate"
-    break
-  fi
+for candidate in \
+    "$(command -v godot4 2>/dev/null || true)" \
+    "$(command -v godot 2>/dev/null || true)" \
+    "${HOME}/.local/bin/godot4" \
+    "${HOME}/.local/bin/godot" \
+    "/usr/local/bin/godot4" \
+    "/usr/local/bin/godot"; do
+    if [[ -n "${candidate}" && -x "${candidate}" ]]; then
+        GODOT_BIN="${candidate}"
+        break
+    fi
 done
 
-if [[ -f "project.godot" ]]; then
-  if [[ -z "$GODOT_BIN" ]]; then
-    FAILURES+=("project.godot exists, but Godot 4 CLI is not installed.")
-  else
-    BOOT_OUT="$("$GODOT_BIN" --headless --quit --path "$REPO_ROOT" 2>&1 || true)"
-    BOOT_STATUS=0
-    if echo "$BOOT_OUT" | grep -qE "SCRIPT ERROR|Parse Error|Failed to load script"; then
-      BOOT_STATUS=1
-    fi
-    if [[ "$BOOT_STATUS" -ne 0 ]]; then
-      FAILURES+=("Godot headless boot check failed:
-$BOOT_OUT")
+if [[ -f "${PROJECT_GODOT}" ]]; then
+    if [[ -z "${GODOT_BIN}" ]]; then
+        failures+=("project.godot exists, but Godot 4 CLI is not installed (checked PATH and ~/.local/bin/godot).")
     else
-      echo "[OK] Godot headless boot check passed (zero script errors)"
-    fi
+        echo "[INFO] Using Godot: ${GODOT_BIN} ($("${GODOT_BIN}" --version 2>/dev/null | tail -n 1))"
 
-    if [[ -f "tests/run_tests.gd" ]]; then
-      TEST_OUT="$("$GODOT_BIN" --headless --path "$REPO_ROOT" -s res://tests/run_tests.gd 2>&1)" && TEST_RC=0 || TEST_RC=$?
-      echo "$TEST_OUT"
-      if [[ "$TEST_RC" -ne 0 ]] || echo "$TEST_OUT" | grep -qE "SCRIPT ERROR|Parse Error|Failed to load script"; then
-        FAILURES+=("GDScript unit tests failed (exit $TEST_RC).")
-      else
-        echo "[OK] GDScript unit tests passed"
-      fi
+        if [[ ! -d "${REPO_ROOT}/.godot/imported" ]]; then
+            echo "[INFO] .godot/imported missing; running one-time headless import..."
+            if ! "${GODOT_BIN}" --headless --path "${REPO_ROOT}" --import >/dev/null 2>&1; then
+                failures+=("Godot headless --import failed.")
+            fi
+        fi
+
+        boot_output="$("${GODOT_BIN}" --headless --path "${REPO_ROOT}" --quit 2>&1)"
+        boot_rc=$?
+        if [[ ${boot_rc} -ne 0 ]] || echo "${boot_output}" | grep -qE "SCRIPT ERROR|Parse Error|Failed to load script"; then
+            failures+=("Godot headless boot check failed (exit ${boot_rc})."$'\n'"${boot_output}")
+        else
+            echo "[OK] Godot headless boot check passed (zero script errors)"
+        fi
+
+        if [[ -f "${REPO_ROOT}/tests/run_tests.gd" ]]; then
+            test_output="$("${GODOT_BIN}" --headless --path "${REPO_ROOT}" -s res://tests/run_tests.gd 2>&1)"
+            test_rc=$?
+            echo "${test_output}"
+            if [[ ${test_rc} -ne 0 ]] || echo "${test_output}" | grep -qE "SCRIPT ERROR|Parse Error|Failed to load script"; then
+                failures+=("GDScript unit tests failed (exit ${test_rc}).")
+            else
+                echo "[OK] GDScript unit tests passed"
+            fi
+        fi
     fi
-  fi
 else
-  echo "[INFO] No project.godot yet; skipping Godot checks."
+    echo "[INFO] No project.godot yet (pre-scaffold); skipping Godot headless checks."
 fi
 
-if [[ "${#FAILURES[@]}" -gt 0 ]]; then
-  echo ""
-  echo "Verification FAILED (${#FAILURES[@]} issue(s)):"
-  for item in "${FAILURES[@]}"; do
-    echo "  - $item"
-  done
-  exit 1
+if [[ ${#failures[@]} -gt 0 ]]; then
+    echo ""
+    echo "Verification FAILED (${#failures[@]} issue(s)):"
+    for f in "${failures[@]}"; do
+        echo "  - ${f}"
+    done
+    exit 1
 fi
 
 echo ""
