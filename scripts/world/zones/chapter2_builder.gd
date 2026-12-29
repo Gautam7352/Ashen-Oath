@@ -29,7 +29,7 @@ static func build_all(host: Node3D) -> void:
 static func _build_swamp(h: Node3D) -> void:
 	var c := Vector3(0, 0, -140)
 	C1._skirt(h, c, Color(0.04, 0.08, 0.06), 210.0)
-	C1._floor(h, c + Vector3(0, -0.5, 0), Vector3(72, 1.0, 58), TexFactory.get_material("graveyard_grass", Vector3(13, 11, 1)))
+	C1._floor(h, c + Vector3(0, -0.5, 0), Vector3(72, 1.0, 58), TexFactory.get_material("mire_mud", Vector3(13, 11, 1)))
 	# Raised timber boardwalk spine & wings
 	C1._floor(h, c + Vector3(0, -0.44, 0), Vector3(5.5, 1.0, 52), TexFactory.get_material("wood", Vector3(2, 14, 1)))
 	C1._floor(h, c + Vector3(0, -0.44, -6), Vector3(54, 1.0, 5.0), TexFactory.get_material("wood", Vector3(14, 2, 1)))

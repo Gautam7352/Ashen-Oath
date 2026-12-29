@@ -24,7 +24,7 @@ static func build_all(host: Node3D) -> void:
 static func _build_cove(h: Node3D) -> void:
 	var c := Vector3(0, 0, -280)
 	C1._skirt(h, c, Color(0.03, 0.14, 0.24), 210.0) # Shimmering deep twilight sea!
-	C1._floor(h, c + Vector3(0, -0.5, 0), Vector3(72, 1.0, 56), TexFactory.get_material("wood", Vector3(14, 11, 1)))
+	C1._floor(h, c + Vector3(0, -0.5, 0), Vector3(72, 1.0, 56), TexFactory.get_material("cove_sand", Vector3(14, 11, 1)))
 	C1._bounds(h, c, 70.0, 54.0)
 	# Dock wooden railings framing the pier perimeter!
 	for rx in range(-32, 36, 8):
@@ -71,7 +71,7 @@ static func _build_cove(h: Node3D) -> void:
 static func _build_lab(h: Node3D) -> void:
 	var c := Vector3(140, 0, -280)
 	C1._skirt(h, c, Color(0.05, 0.05, 0.11), 210.0)
-	C1._floor(h, c + Vector3(0, -0.5, 0), Vector3(72, 1.0, 56), TexFactory.get_material("crypt_stone", Vector3(14, 11, 1)))
+	C1._floor(h, c + Vector3(0, -0.5, 0), Vector3(72, 1.0, 56), TexFactory.get_material("lab_brass_tile", Vector3(14, 11, 1)))
 	C1._bounds(h, c, 70.0, 54.0)
 	C1._wall_line(h, c + Vector3(-32, 0, -26.5), Vector3(1, 0, 0), 17, 0.0)
 	C1._wall_line(h, c + Vector3(-34.5, 0, -22.0), Vector3(0, 0, 1), 12, 90.0)

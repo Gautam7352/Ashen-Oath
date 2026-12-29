@@ -1,9 +1,9 @@
 class_name TextureFactory
 extends RefCounted
 
-## Generates crisp seamless stylized PBR textures (albedo + bump/normal feeling)
-## procedurally in memory so every floor, stone wall, grass turf, and wood prop
-## looks rich and handcrafted with zero external binary asset dependencies.
+## Generates paired seamless stylized PBR textures (albedo + normal map + roughness map)
+## procedurally in memory for every Ashen-Oath biome so floors, walls, mud, sand, brass,
+## and basalt catch warm/cool Forward+ light richly with zero binary bloat.
 
 static var _cache: Dictionary = {}
 
@@ -19,23 +19,26 @@ static func get_material(kind: String, uv_scale: Vector3 = Vector3(1, 1, 1)) -> 
 
 	match kind:
 		"cobble":
-			mat.albedo_texture = _make_cobble_tex(Color(0.24, 0.23, 0.27), Color(0.11, 0.10, 0.13), 128, 7)
-			mat.roughness = 0.88
+			_apply_pbr_pair(mat, _make_cobble_img(Color(0.24, 0.23, 0.29), Color(0.10, 0.10, 0.14), 128, 7), 1.6, 0.86)
 		"graveyard_grass":
-			mat.albedo_texture = _make_moss_turf_tex(Color(0.14, 0.21, 0.16), Color(0.09, 0.13, 0.11), 128, 19)
-			mat.roughness = 0.96
+			_apply_pbr_pair(mat, _make_moss_img(Color(0.14, 0.22, 0.16), Color(0.08, 0.12, 0.11), 128, 19), 1.1, 0.94)
 		"crypt_stone":
-			mat.albedo_texture = _make_tile_tex(Color(0.19, 0.18, 0.25), Color(0.08, 0.07, 0.11), 128, 4, 31)
-			mat.roughness = 0.78
+			_apply_pbr_pair(mat, _make_tile_img(Color(0.18, 0.19, 0.27), Color(0.07, 0.08, 0.12), 128, 4, 31), 1.7, 0.76)
 		"sanctum_stone":
-			mat.albedo_texture = _make_tile_tex(Color(0.24, 0.14, 0.17), Color(0.10, 0.05, 0.07), 128, 4, 47)
-			mat.roughness = 0.72
+			_apply_pbr_pair(mat, _make_tile_img(Color(0.24, 0.14, 0.19), Color(0.09, 0.05, 0.08), 128, 4, 47), 1.8, 0.70)
 		"wall_stone":
-			mat.albedo_texture = _make_brick_tex(Color(0.25, 0.24, 0.29), Color(0.09, 0.08, 0.12), 128, 61)
-			mat.roughness = 0.90
+			_apply_pbr_pair(mat, _make_brick_img(Color(0.24, 0.24, 0.31), Color(0.09, 0.09, 0.13), 128, 61), 2.1, 0.88)
 		"wood":
-			mat.albedo_texture = _make_wood_tex(Color(0.36, 0.22, 0.13), Color(0.22, 0.12, 0.07), 64, 73)
-			mat.roughness = 0.82
+			_apply_pbr_pair(mat, _make_wood_img(Color(0.38, 0.23, 0.13), Color(0.20, 0.11, 0.06), 128, 73), 1.4, 0.80)
+		"mire_mud":
+			_apply_pbr_pair(mat, _make_moss_img(Color(0.16, 0.23, 0.14), Color(0.08, 0.12, 0.09), 128, 89), 1.2, 0.56)
+		"cove_sand":
+			_apply_pbr_pair(mat, _make_moss_img(Color(0.46, 0.42, 0.32), Color(0.28, 0.26, 0.22), 128, 103), 0.9, 0.88)
+		"lab_brass_tile":
+			_apply_pbr_pair(mat, _make_tile_img(Color(0.30, 0.28, 0.24), Color(0.14, 0.16, 0.22), 128, 4, 113), 1.9, 0.44)
+			mat.metallic = 0.48
+		"wastes_basalt":
+			_apply_pbr_pair(mat, _make_cobble_img(Color(0.16, 0.13, 0.16), Color(0.26, 0.08, 0.04), 128, 127), 2.0, 0.82)
 		"iron":
 			mat.albedo_color = Color(0.28, 0.30, 0.34)
 			mat.metallic = 0.75
@@ -61,7 +64,26 @@ static func get_material(kind: String, uv_scale: Vector3 = Vector3(1, 1, 1)) -> 
 	return mat
 
 
-static func _make_cobble_tex(base_col: Color, mortar_col: Color, size: int, seed_val: int) -> ImageTexture:
+static func _apply_pbr_pair(mat: StandardMaterial3D, albedo_img: Image, normal_strength: float, base_rough: float) -> void:
+	mat.albedo_texture = ImageTexture.create_from_image(albedo_img)
+	var n_img := albedo_img.duplicate()
+	n_img.bump_map_to_normal_map(normal_strength)
+	mat.normal_enabled = true
+	mat.normal_texture = ImageTexture.create_from_image(n_img)
+	mat.normal_scale = 0.9
+
+	var sz := albedo_img.get_width()
+	var r_img := Image.create(sz, sz, false, Image.FORMAT_L8)
+	for y in range(sz):
+		for x in range(sz):
+			var lum := albedo_img.get_pixel(x, y).get_luminance()
+			var r_val := clampf(base_rough + (0.28 - lum) * 0.45, 0.22, 0.98)
+			r_img.set_pixel(x, y, Color(r_val, r_val, r_val, 1.0))
+	mat.roughness_texture = ImageTexture.create_from_image(r_img)
+	mat.roughness = 1.0
+
+
+static func _make_cobble_img(base_col: Color, mortar_col: Color, size: int, seed_val: int) -> Image:
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_val
@@ -93,10 +115,37 @@ static func _make_cobble_tex(base_col: Color, mortar_col: Color, size: int, seed
 				if edge_y < 4.0 and local_y < row_h * 0.5:
 					c = c.lightened(0.08)
 				img.set_pixel(x, y, c)
-	return ImageTexture.create_from_image(img)
+	return img
 
 
-static func _make_moss_turf_tex(base_col: Color, dark_col: Color, size: int, seed_val: int) -> ImageTexture:
+static func _make_brick_img(base_col: Color, mortar_col: Color, size: int, seed_val: int) -> Image:
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	var rows := 8
+	var row_h := float(size) / float(rows)
+	var cols := 4
+	var col_w := float(size) / float(cols)
+	var shades: Array[float] = []
+	for _i in range(rows * cols):
+		shades.append(rng.randf_range(0.80, 1.18))
+	for y in range(size):
+		var row := int(float(y) / row_h)
+		var ly := fmod(float(y), row_h)
+		var off := (row % 2) * (col_w * 0.5)
+		for x in range(size):
+			var fx := fmod(float(x) + off, float(size))
+			var col := int(fx / col_w)
+			var lx := fmod(fx, col_w)
+			if lx < 1.8 or ly < 1.8:
+				img.set_pixel(x, y, mortar_col)
+			else:
+				var s := shades[(row * cols + col) % shades.size()] * rng.randf_range(0.94, 1.06)
+				img.set_pixel(x, y, Color(base_col.r * s, base_col.g * s, base_col.b * s, 1.0))
+	return img
+
+
+static func _make_moss_img(base_col: Color, dark_col: Color, size: int, seed_val: int) -> Image:
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_val
@@ -107,18 +156,18 @@ static func _make_moss_turf_tex(base_col: Color, dark_col: Color, size: int, see
 			var mix_v := clampf(wave * 0.55 + wave2 * 0.25 + rng.randf_range(-0.12, 0.14), 0.0, 1.0)
 			var c := dark_col.lerp(base_col, mix_v)
 			if rng.randf() < 0.015:
-				c = c.lightened(0.22) # Subtle clover / whimsical moss fleck
+				c = c.lightened(0.22)
 			img.set_pixel(x, y, c)
-	return ImageTexture.create_from_image(img)
+	return img
 
 
-static func _make_tile_tex(base_col: Color, grout_col: Color, size: int, grid: int, seed_val: int) -> ImageTexture:
+static func _make_tile_img(base_col: Color, grout_col: Color, size: int, grid: int, seed_val: int) -> Image:
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_val
 	var cell := float(size) / float(grid)
 	var shades: Array[float] = []
-	for i in range(grid * grid):
+	for _i in range(grid * grid):
 		shades.append(rng.randf_range(0.84, 1.18))
 	for y in range(size):
 		var gy := int(float(y) / cell)
@@ -134,14 +183,10 @@ static func _make_tile_tex(base_col: Color, grout_col: Color, size: int, grid: i
 				if lx < 4.0 or ly < 4.0:
 					c = c.lightened(0.10)
 				img.set_pixel(x, y, c)
-	return ImageTexture.create_from_image(img)
+	return img
 
 
-static func _make_brick_tex(base_col: Color, mortar_col: Color, size: int, seed_val: int) -> ImageTexture:
-	return _make_cobble_tex(base_col, mortar_col, size, seed_val)
-
-
-static func _make_wood_tex(base_col: Color, grain_col: Color, size: int, seed_val: int) -> ImageTexture:
+static func _make_wood_img(base_col: Color, grain_col: Color, size: int, seed_val: int) -> Image:
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_val
@@ -151,7 +196,6 @@ static func _make_wood_tex(base_col: Color, grain_col: Color, size: int, seed_va
 			if plank_edge:
 				img.set_pixel(x, y, grain_col.darkened(0.35))
 			else:
-				var grain := 0.5 + 0.5 * sin(float(y) * 0.9 + sin(float(x) * 0.12) * 1.6)
-				var c := grain_col.lerp(base_col, grain * rng.randf_range(0.85, 1.08))
-				img.set_pixel(x, y, c)
-	return ImageTexture.create_from_image(img)
+				var grain := 0.5 + 0.5 * sin(float(y) * 0.45 + sin(float(x) * 0.12) * 1.6)
+				img.set_pixel(x, y, grain_col.lerp(base_col, grain * rng.randf_range(0.85, 1.08)))
+	return img

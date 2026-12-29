@@ -32,7 +32,9 @@ var mirrors_aligned: int = 0
 var ending_choice: String = "" # "", "reforge", "shatter"
 var ng_plus_level: int = 0
 var heirloom_bonus_dmg: float = 0.0
+var shatter_bonus_dmg: float = 0.0
 var retired_heroes: Array[Dictionary] = []
+var heirloom_weapons: Array[Dictionary] = []
 
 
 func add_key(key_id: String) -> bool:
@@ -166,7 +168,9 @@ func to_dict() -> Dictionary:
 		"ending_choice": ending_choice,
 		"ng_plus_level": ng_plus_level,
 		"heirloom_bonus_dmg": heirloom_bonus_dmg,
+		"shatter_bonus_dmg": shatter_bonus_dmg,
 		"retired_heroes": retired_heroes.duplicate(true),
+		"heirloom_weapons": heirloom_weapons.duplicate(true),
 	}
 
 
@@ -210,9 +214,16 @@ func from_dict(d: Dictionary) -> void:
 	ending_choice = String(d.get("ending_choice", ""))
 	ng_plus_level = int(d.get("ng_plus_level", 0))
 	heirloom_bonus_dmg = float(d.get("heirloom_bonus_dmg", 0.0))
+	shatter_bonus_dmg = float(d.get("shatter_bonus_dmg", 0.0))
 	retired_heroes.clear()
 	for rh in d.get("retired_heroes", []): retired_heroes.append(rh.duplicate(true))
+	heirloom_weapons.clear()
+	for hw in d.get("heirloom_weapons", []): heirloom_weapons.append(hw.duplicate(true))
 	state_changed.emit()
+
+
+func can_retire(player_level: int) -> bool:
+	return player_level >= 8 or boss_ch1_slain
 
 
 func retire_hero(hero_name: String, arch: String, lvl: int) -> void:

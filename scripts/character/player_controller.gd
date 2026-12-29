@@ -17,6 +17,7 @@ signal impact_feel(shake: float, hitstop_sec: float, zoom: float)
 signal play_sfx(sfx_name: String)
 signal combo_changed(count: int)
 signal summon_thrall_requested(pos: Vector3)
+signal charge_progress(ratio: float)
 
 const DamagePipelineScript := preload("res://scripts/combat/damage_pipeline.gd")
 const StatsComponentScript := preload("res://scripts/character/stats_component.gd")
@@ -24,6 +25,8 @@ const MultiClassScript := preload("res://scripts/character/multi_class_manager.g
 const LootSystemScript := preload("res://scripts/loot/loot_system.gd")
 const HeroRigScript := preload("res://scripts/visuals/hero_rig.gd")
 const SlashVFXScript := preload("res://scripts/visuals/slash_vfx.gd")
+const InputAdapterScript := preload("res://scripts/character/input_adapter.gd")
+const ProjectileScript := preload("res://scripts/combat/projectile.gd")
 
 @export var move_speed: float = 8.4
 @export var dodge_speed: float = 18.0
@@ -36,6 +39,7 @@ var stats
 var multiclass
 var loot
 var hero_rig
+var input_adapter
 var origin_class: String = "vanguard"
 
 var level: int = 1
@@ -47,17 +51,20 @@ var max_mana: int = 80
 var current_mana: int = 80
 var max_potions: int = 3
 var potion_charges: float = 3.0
+var potion_refill_mult: float = 1.0
 var is_dead: bool = false
 var input_blocked: bool = false
+var last_attacker_name: String = "The Dark"
 
 var weapons: Array[Dictionary] = [
-	{"name": "Iron Longsword", "damage_type": "physical", "base_damage": 40.0, "stagger": 24.0, "life_drain_pct": 0.0},
-	{"name": "Phantom Fang", "damage_type": "ethereal", "base_damage": 38.0, "stagger": 20.0, "life_drain_pct": 6.0},
+	{"name": "Iron Longsword", "damage_type": "physical", "base_damage": 40.0, "stagger": 24.0, "life_drain_pct": 0.0, "model_key": "sword_1handed", "weapon_category": "melee_1h"},
+	{"name": "Phantom Fang", "damage_type": "ethereal", "base_damage": 38.0, "stagger": 20.0, "life_drain_pct": 6.0, "model_key": "dagger", "weapon_category": "melee_1h"},
 ]
 var active_weapon_idx: int = 0
 var skill_cooldowns: Dictionary = {}
 
 var heirloom_bonus_dmg: float = 0.0
+var shatter_bonus_dmg: float = 0.0
 var _combo_step: int = 0
 var _combo_reset_timer: float = 0.0
 var _hit_combo_count: int = 0
@@ -65,6 +72,8 @@ var _hit_combo_timer: float = 0.0
 var _charge_time: float = 0.0
 var _is_charging: bool = false
 var _charge_ready_notified: bool = false
+var _afterimage_timer: float = 0.0
+var _footstep_timer: float = 0.0
 
 var _is_dodging: bool = false
 var _dodge_timer: float = 0.0
@@ -80,35 +89,53 @@ var _hud_tick: float = 0.0
 
 
 func _ready() -> void:
+	add_to_group("player")
 	stats = StatsComponentScript.new()
 	multiclass = MultiClassScript.new()
 	loot = LootSystemScript.new()
 	loot.create_starter_items()
+	input_adapter = InputAdapterScript.new()
 
 	hero_rig = HeroRigScript.new()
 	hero_rig.archetype = origin_class
 	hero_rig.position = Vector3(0, -1.0, 0) # Ground hero feet directly at floor y=0!
 	add_child(hero_rig)
 
+	sync_equipped_weapons()
 	recompute_stats(true)
 	_emit_hud()
+
+
+func sync_equipped_weapons() -> void:
+	if loot:
+		weapons = [loot.get_weapon_slot(0), loot.get_weapon_slot(1)]
+	active_weapon_idx = clampi(active_weapon_idx, 0, weapons.size() - 1)
+	var w: Dictionary = weapons[active_weapon_idx]
+	if hero_rig:
+		var oh_key := ""
+		if loot and loot.equipped_armor.has("offhand"):
+			oh_key = String(loot.equipped_armor["offhand"].get("model_key", ""))
+		if hero_rig.has_method("set_equipment_visuals"):
+			hero_rig.set_equipment_visuals(String(w.get("model_key", "sword_1handed")), String(w.get("damage_type", "physical")), oh_key)
+		else:
+			hero_rig.set_weapon_visual(String(w.get("damage_type", "physical")))
 
 
 func preview_origin_class(arch: String) -> void:
 	origin_class = arch
 	if hero_rig:
 		hero_rig.build_archetype(arch)
-		hero_rig.set_weapon_visual(weapons[active_weapon_idx]["damage_type"])
+		sync_equipped_weapons()
 
 
 func set_origin_class(arch: String) -> void:
 	origin_class = arch
 	if hero_rig:
 		hero_rig.build_archetype(arch)
-		hero_rig.set_weapon_visual(weapons[active_weapon_idx]["damage_type"])
 	if multiclass:
 		multiclass.reset_for_class(arch)
-		recompute_stats(true)
+	sync_equipped_weapons()
+	recompute_stats(true)
 
 
 func reset_hit_combo() -> void:
@@ -134,6 +161,7 @@ func recompute_stats(refill_vitals: bool = false) -> void:
 	else:
 		current_hp = mini(current_hp, max_hp)
 		current_mana = mini(current_mana, max_mana)
+	sync_equipped_weapons()
 	_emit_hud()
 
 
@@ -141,6 +169,7 @@ func _physics_process(delta: float) -> void:
 	if is_dead:
 		return
 
+	input_adapter.tick(delta)
 	_dodge_cd_timer = maxf(0.0, _dodge_cd_timer - delta)
 	_attack_cd_timer = maxf(0.0, _attack_cd_timer - delta)
 	_combo_reset_timer = maxf(0.0, _combo_reset_timer - delta)
@@ -164,7 +193,7 @@ func _physics_process(delta: float) -> void:
 			current_mana = mini(max_mana, current_mana + g)
 
 	if potion_charges < float(max_potions):
-		_potion_regen_accum += delta / 42.0
+		_potion_regen_accum += (delta / 42.0) * potion_refill_mult
 		if _potion_regen_accum >= 0.05:
 			potion_charges = minf(float(max_potions), potion_charges + _potion_regen_accum)
 			_potion_regen_accum = 0.0
@@ -183,18 +212,25 @@ func _physics_process(delta: float) -> void:
 
 	if _is_dodging:
 		_dodge_timer -= delta
+		_afterimage_timer -= delta
+		if _afterimage_timer <= 0.0 and hero_rig and hero_rig.has_method("spawn_afterimage"):
+			_afterimage_timer = 0.07
+			hero_rig.spawn_afterimage(get_parent())
 		velocity = _dodge_dir * dodge_speed
 		if _dodge_timer <= 0.0:
 			_is_dodging = false
 			_invulnerable = false
 	else:
-		var raw_input := Input.get_vector("move_left", "move_right", "move_up", "move_down")
-		var move_dir := Vector3(raw_input.x + raw_input.y, 0.0, raw_input.y - raw_input.x)
+		var move_dir: Vector3 = input_adapter.get_iso_move_dir()
 		var mr := 0.0
 		if move_dir.length_squared() > 0.001:
-			move_dir = move_dir.normalized()
 			mr = 1.0
-			rotation.y = lerp_angle(rotation.y, atan2(move_dir.x, move_dir.z), 14.0 * delta)
+			if not input_adapter.is_dual_stick_firing():
+				rotation.y = lerp_angle(rotation.y, atan2(move_dir.x, move_dir.z), 14.0 * delta)
+			_footstep_timer -= delta
+			if _footstep_timer <= 0.0:
+				_footstep_timer = 0.28
+				SlashVFXScript.spawn_burst(get_parent(), global_position + Vector3(0, -0.82, 0), Color(0.68, 0.64, 0.56), 2, 1.1)
 		velocity = move_dir * move_speed * (0.45 if _is_charging else 1.0)
 		if hero_rig:
 			hero_rig.set_move_ratio(mr)
@@ -202,38 +238,102 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 	_refresh_contextual_targets()
 
-	if Input.is_action_just_pressed("dodge") and _dodge_cd_timer <= 0.0 and not _is_dodging:
-		_start_dodge()
+	# Buffer discrete actions (Hades 120ms input buffer!)
+	if Input.is_action_just_pressed("dodge"):
+		input_adapter.buffer_action("dodge")
 	if Input.is_action_just_pressed("swap_weapon"):
-		swap_weapon()
+		input_adapter.buffer_action("swap")
 	if Input.is_action_just_pressed("potion"):
-		use_potion()
+		input_adapter.buffer_action("potion")
 	if Input.is_action_just_pressed("interact"):
+		input_adapter.buffer_action("interact")
+	for si in range(4):
+		var act := "skill_%d" % (si + 1)
+		if InputMap.has_action(act) and Input.is_action_just_pressed(act):
+			input_adapter.buffer_action(act)
+
+	if input_adapter.has_buffered("dodge") and _dodge_cd_timer <= 0.0 and not _is_dodging:
+		input_adapter.consume_buffered("dodge")
+		_start_dodge()
+	if input_adapter.consume_buffered("swap"):
+		swap_weapon()
+	if input_adapter.consume_buffered("potion"):
+		use_potion()
+	if input_adapter.consume_buffered("interact"):
 		trigger_contextual_action()
+	for si in range(4):
+		if input_adapter.consume_buffered("skill_%d" % (si + 1)):
+			cast_active_slot(si)
 
-	# Tap vs Hold-to-Charge Attack (Shadowborn authentic feel!)
-	if Input.is_action_just_pressed("attack") and _attack_cd_timer <= 0.0:
-		_aim_toward_cursor()
-		_is_charging = true
-		_charge_time = 0.0
-		_charge_ready_notified = false
-	if _is_charging and Input.is_action_pressed("attack"):
-		_charge_time += delta
-		if _charge_time >= 0.42 and not _charge_ready_notified:
-			_charge_ready_notified = true
-			if hero_rig: hero_rig.play_action("charge", 0.6)
-			SlashVFXScript.spawn_slash_arc(get_parent(), global_position, rotation.y, Color(1.0, 0.85, 0.28), 2.1, false)
-	if _is_charging and Input.is_action_just_released("attack"):
-		_is_charging = false
-		if _charge_time >= 0.42:
-			_perform_charged_spin()
-		else:
+	# Dual-Stick continuous manual aim & fire (zero target lock-on!)
+	if input_adapter.is_dual_stick_firing():
+		var aim_dir: Vector3 = input_adapter.get_dual_stick_aim_dir()
+		if aim_dir.length_squared() > 0.001:
+			rotation.y = lerp_angle(rotation.y, atan2(aim_dir.x, aim_dir.z), 20.0 * delta)
+		if _attack_cd_timer <= 0.0 and not _is_dodging:
 			perform_attack()
+	else:
+		# PC & Arcade: Tap vs Hold-to-Charge Attack (Shadowborn authentic 0.42s feel!)
+		if Input.is_action_just_pressed("attack"):
+			_begin_charge_or_attack("pc")
+		if _is_charging and (Input.is_action_pressed("attack") or input_adapter.touch_attack_held):
+			_charge_time += delta
+			charge_progress.emit(clampf(_charge_time / 0.42, 0.0, 1.0))
+			if _charge_time >= 0.42 and not _charge_ready_notified:
+				_charge_ready_notified = true
+				if hero_rig: hero_rig.play_action("charge", 0.6)
+				SlashVFXScript.spawn_slash_arc(get_parent(), global_position, rotation.y, Color(1.0, 0.85, 0.28), 2.1, false)
+		if _is_charging and Input.is_action_just_released("attack"):
+			release_charge_attack()
 
-	if Input.is_key_pressed(KEY_1): cast_active_slot(0)
-	elif Input.is_key_pressed(KEY_2): cast_active_slot(1)
-	elif Input.is_key_pressed(KEY_3): cast_active_slot(2)
-	elif Input.is_key_pressed(KEY_4): cast_active_slot(3)
+
+func begin_touch_attack() -> void:
+	input_adapter.touch_attack_held = true
+	_begin_charge_or_attack("arcade")
+
+
+func release_touch_attack() -> void:
+	input_adapter.touch_attack_held = false
+	if _is_charging:
+		release_charge_attack()
+
+
+func _begin_charge_or_attack(src: String) -> void:
+	if _attack_cd_timer > 0.0:
+		input_adapter.buffer_action("attack")
+		return
+	if src == "pc" and input_adapter.mode == "pc":
+		_aim_toward_cursor()
+	elif src == "arcade" or input_adapter.mode == "arcade":
+		_apply_arcade_soft_cone()
+	_is_charging = true
+	_charge_time = 0.0
+	_charge_ready_notified = false
+
+
+func release_charge_attack() -> void:
+	_is_charging = false
+	charge_progress.emit(0.0)
+	if _charge_time >= 0.42:
+		_perform_charged_spin()
+	else:
+		perform_attack()
+
+
+func _apply_arcade_soft_cone() -> void:
+	var cands: Array[Vector3] = []
+	var nodes: Array[Node3D] = []
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if e.is_dead or not e.is_visible_in_tree():
+			continue
+		cands.append(e.global_position)
+		nodes.append(e)
+	var idx: int = InputAdapterScript.pick_arcade_cone_target_index(global_position, rotation.y, cands, 5.8, 30.0)
+	if idx >= 0:
+		var to_e := nodes[idx].global_position - global_position
+		to_e.y = 0.0
+		if to_e.length_squared() > 0.05:
+			rotation.y = atan2(to_e.x, to_e.z)
 
 
 func trigger_contextual_action() -> void:
@@ -249,18 +349,28 @@ func _start_dodge() -> void:
 	_dodge_timer = dodge_duration
 	_dodge_cd_timer = dodge_cooldown
 	_is_charging = false
+	_afterimage_timer = 0.02
+	charge_progress.emit(0.0)
 	var flat_vel := Vector3(velocity.x, 0.0, velocity.z)
 	_dodge_dir = flat_vel.normalized() if flat_vel.length_squared() > 0.05 else Vector3(sin(rotation.y), 0.0, cos(rotation.y))
 	if hero_rig: hero_rig.play_action("dodge", dodge_duration)
 	play_sfx.emit("dodge")
 	SlashVFXScript.spawn_burst(get_parent(), global_position + Vector3(0, -0.5, 0), Color(0.75, 0.78, 0.90), 5, 2.2)
 
+	# Wire Frost-Step affix: dodging chills nearby enemies!
+	if loot and loot.has_affix("frost_step"):
+		SlashVFXScript.spawn_slash_arc(get_parent(), global_position, rotation.y, Color(0.45, 0.88, 1.0), 4.5, true)
+		for enemy in get_tree().get_nodes_in_group("enemies"):
+			if not enemy.is_dead and enemy.is_visible_in_tree() and global_position.distance_to(enemy.global_position) <= 4.5:
+				if enemy.has_method("apply_chill"):
+					enemy.apply_chill(2.5, 0.60)
+		combat_log.emit("Frost-Step chilled nearby foes!")
+
 
 func swap_weapon() -> void:
 	active_weapon_idx = (active_weapon_idx + 1) % weapons.size()
+	sync_equipped_weapons()
 	var w: Dictionary = weapons[active_weapon_idx]
-	if hero_rig:
-		hero_rig.set_weapon_visual(w["damage_type"])
 	play_sfx.emit("ethereal_slash" if w["damage_type"] == "ethereal" else "swing_1")
 	combat_log.emit("Swapped to %s [%s]" % [w["name"], w["damage_type"].to_upper()])
 	_emit_hud()
@@ -278,24 +388,52 @@ func use_potion() -> void:
 	_emit_hud()
 
 
+func _effective_weapon_dmg(weapon: Dictionary) -> float:
+	var b := float(weapon.get("base_damage", 40.0)) + heirloom_bonus_dmg
+	if String(weapon.get("damage_type", "physical")) == "psychic":
+		b += shatter_bonus_dmg
+	return b
+
+
 func perform_attack() -> void:
 	_attack_cd_timer = attack_cooldown
 	_combo_reset_timer = 0.95
 	_combo_step = (_combo_step % 3) + 1
 	var weapon: Dictionary = weapons[active_weapon_idx]
+	var w_cat := String(weapon.get("weapon_category", "melee_1h"))
+	var dmg_type := String(weapon.get("damage_type", "physical"))
 	var is_finisher := (_combo_step == 3)
 	var ratio := 1.45 if is_finisher else (1.12 if _combo_step == 2 else 1.0)
 	var stag_mult := 1.5 if is_finisher else 1.0
+	var w_base := _effective_weapon_dmg(weapon)
+	var w_stag := float(weapon.get("stagger", 24.0))
+	var w_drain := float(weapon.get("life_drain_pct", 0.0))
+
+	# Basic ranged attack for Crossbow / Wand / Staff (no lock-on — strictly shoots forward!)
+	if w_cat in ["crossbow", "wand", "staff"]:
+		if hero_rig: hero_rig.play_action("skill" if w_cat != "crossbow" else "combo_1", 0.24)
+		var fwd_dir := Vector3(sin(rotation.y), 0.0, cos(rotation.y))
+		var p_kind := "arrow" if w_cat == "crossbow" else "magic"
+		var p_col := Color(0.95, 0.85, 0.55) if dmg_type == "physical" else (Color(0.70, 0.38, 1.0) if dmg_type == "ethereal" else Color(1.0, 0.35, 0.82))
+		var shot := Area3D.new()
+		shot.set_script(ProjectileScript)
+		var on_hit := func(target: Node3D) -> void:
+			_deal_hit_to_enemy(target, w_base, ratio * 0.92, dmg_type, w_stag * stag_mult, w_drain)
+		shot.setup(fwd_dir, 18.5 if w_cat == "crossbow" else 15.5, int(round(w_base * ratio)), false, "Player", p_col, p_kind, w_stag, on_hit)
+		get_parent().add_child(shot)
+		shot.global_position = global_position + Vector3(0, 0.95, 0) + fwd_dir * 0.8
+		play_sfx.emit("ethereal_slash" if dmg_type != "physical" else "swing_1")
+		return
 
 	if hero_rig:
 		hero_rig.play_action("combo_%d" % _combo_step, 0.28 if not is_finisher else 0.36)
-	var arc_col := Color(0.70, 0.38, 1.0) if weapon["damage_type"] == "ethereal" else (Color(1.0, 0.78, 0.28) if is_finisher else Color(0.98, 0.94, 0.80))
+	var arc_col := Color(0.70, 0.38, 1.0) if dmg_type == "ethereal" else (Color(1.0, 0.35, 0.82) if dmg_type == "psychic" else (Color(1.0, 0.78, 0.28) if is_finisher else Color(0.98, 0.94, 0.80)))
 	SlashVFXScript.spawn_slash_arc(get_parent(), global_position, rotation.y, arc_col, attack_range * (1.0 if is_finisher else 0.78), is_finisher)
-	play_sfx.emit("ethereal_slash" if weapon["damage_type"] == "ethereal" else ("swing_heavy" if is_finisher else "swing_%d" % _combo_step))
+	play_sfx.emit("ethereal_slash" if dmg_type == "ethereal" else ("swing_heavy" if is_finisher else "swing_%d" % _combo_step))
 
 	_smash_nearby_breakables(attack_range)
 	_ignite_nearby_braziers(attack_range)
-	_hit_training_dummies(attack_range, int(round((weapon["base_damage"] + heirloom_bonus_dmg) * ratio)))
+	_hit_training_dummies(attack_range, int(round(w_base * ratio)))
 	var hit_any := false
 	var fwd := Vector3(sin(rotation.y), 0.0, cos(rotation.y))
 	for enemy in get_tree().get_nodes_in_group("enemies"):
@@ -308,7 +446,7 @@ func perform_attack() -> void:
 			# Generous ~170° forward arc (always hit if point-blank < 1.8m)
 			if to_e.length() >= 1.8 and fwd.dot(to_e.normalized()) < -0.10:
 				continue
-			_deal_hit_to_enemy(enemy, weapon["base_damage"] + heirloom_bonus_dmg, ratio, weapon["damage_type"], weapon["stagger"] * stag_mult, weapon["life_drain_pct"])
+			_deal_hit_to_enemy(enemy, w_base, ratio, dmg_type, w_stag * stag_mult, w_drain)
 			hit_any = true
 			if not is_finisher:
 				break
@@ -483,6 +621,7 @@ func take_damage(amount: int, attacker_name: String) -> void:
 			spawn_floating_text.emit(global_position + Vector3(0, 1.8, 0), "DODGED", Color(0.65, 0.92, 1.0), false)
 		return
 	current_hp = maxi(0, current_hp - amount)
+	last_attacker_name = attacker_name if attacker_name != "" else "The Dark"
 	if hero_rig: hero_rig.flash_hit()
 	play_sfx.emit("hit_heavy")
 	impact_feel.emit(0.38, 0.02, 0.0)

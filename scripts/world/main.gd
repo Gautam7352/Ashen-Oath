@@ -11,6 +11,13 @@ const Chapter34BuilderScript := preload("res://scripts/world/zones/chapter3_4_bu
 const Chapter5BuilderScript := preload("res://scripts/world/zones/chapter5_builder.gd")
 const ThrallAIScript := preload("res://scripts/ai/thrall_ai.gd")
 const WorldMapModalScript := preload("res://scripts/ui/world_map_modal.gd")
+const InventoryModalScript := preload("res://scripts/ui/inventory_modal.gd")
+const SettingsModalScript := preload("res://scripts/ui/settings_modal.gd")
+const TouchHUDScript := preload("res://scripts/ui/touch_hud.gd")
+const RadialSkillButtonScript := preload("res://scripts/ui/radial_skill_button.gd")
+const ThemeFactoryScript := preload("res://scripts/ui/theme_factory.gd")
+const DifficultyConfigScript := preload("res://scripts/core/difficulty_config.gd")
+const SettingsManagerScript := preload("res://scripts/core/settings_manager.gd")
 const StoryDataScript := preload("res://scripts/narrative/story_data.gd")
 const QuestManagerScript := preload("res://scripts/narrative/quest_manager.gd")
 const CompanionAIScript := preload("res://scripts/ai/companion_ai.gd")
@@ -25,6 +32,7 @@ const FXFactoryScript := preload("res://scripts/visuals/fx_factory.gd")
 const AudioManagerScript := preload("res://scripts/audio/audio_manager.gd")
 const MinimapScript := preload("res://scripts/ui/minimap.gd")
 const SlashVFXScript := preload("res://scripts/visuals/slash_vfx.gd")
+const PORTAL_SHADER := "res://assets/shaders/portal_vortex.gdshader"
 
 const ZONE_META: Dictionary = {
 	"sanctuary": {"name": "Ashen Village", "subtitle": "Safe Haven", "center": Vector3(0, 0, 0), "half": Vector2(18, 15), "spawn": Vector3(0, 1.0, 5.2), "secrets_total": 0},
@@ -40,17 +48,11 @@ const ZONE_META: Dictionary = {
 	"choir_core": {"name": "Hollow Choir Core", "subtitle": "FINAL BOSS", "center": Vector3(140, 0, -420), "half": Vector2(22, 22), "spawn": Vector3(140, 1.0, -406.0), "secrets_total": 0},
 }
 
-const SKILL_GLYPHS: Dictionary = {
-	"shield_bash": "🛡", "cleave_arc": "⚔", "shadowstep": "◐", "rift_pulse": "✦",
-	"soul_siphon": "✚", "raise_thrall": "☠", "bone_snare": "⚡", "skyward_dive": "☄",
-	"radiant_sweep": "◈", "riposte_lunge": "⚔", "dagger_fan": "✦", "phantom_flurry": "⚡", "gale_dash": "◐",
-	"cinder_nova": "🔥", "frost_lance": "❄",
-}
-
 var current_zone: String = "sanctuary"
 var save_sys
 var quest_mgr
 var audio_mgr
+var settings_mgr
 var _companion: Node3D = null
 var _sliding_wall: Node3D = null
 var _active_boss: Node3D = null
@@ -63,9 +65,11 @@ var _touch_root: Control
 var _zone_roots: Dictionary = {}
 var _build_target_zone: String = "sanctuary"
 var _title_selected_class: String = "vanguard"
+var _title_class_btns: Dictionary = {}
+var _title_diff_btns: Dictionary = {}
 var _has_saved_game: bool = false
 var _continue_btn: Button
-var _modal_open: String = "" # "", "skills", "inventory", "map", "dialogue", "codex"
+var _modal_open: String = "" # "", "skills", "inventory", "map", "dialogue", "codex", "settings"
 var _dialogue_data: Dictionary = {}
 var _in_title: bool = true
 var _flicker_lights: Array[Dictionary] = []
@@ -74,6 +78,7 @@ var _secret_positions: Dictionary = {}
 var _model_cache: Dictionary = {}
 var _time: float = 0.0
 var _hitstop_timer: float = 0.0
+var _quest_collapsed: bool = false
 
 @onready var _player: Node3D = $Player
 @onready var _cam: Camera3D = $IsoCamera
@@ -92,9 +97,11 @@ var _potion_lbl: Label
 var _zone_lbl: Label
 var _secrets_lbl: Label
 var _quest_lbl: Label
+var _quest_panel: PanelContainer
 var _prompt_lbl: Label
+var _prompt_icon: TextureRect
 var _log_lbl: Label
-var _skill_buttons: Array[Button] = []
+var _skill_buttons: Array = []
 var _boss_box: VBoxContainer
 var _boss_lbl: Label
 var _boss_bar: ProgressBar
@@ -102,11 +109,14 @@ var _minimap: Control
 var _modal_panel: PanelContainer
 var _modal_title: Label
 var _modal_body: VBoxContainer
+var _memorial_group: Node3D
 
 
 func _ready() -> void:
 	save_sys = SaveSystemScript.new()
 	quest_mgr = QuestManagerScript.new()
+	settings_mgr = SettingsManagerScript.new()
+	settings_mgr.load_from_disk()
 	audio_mgr = AudioManagerScript.new()
 	audio_mgr.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(audio_mgr)
@@ -117,6 +127,10 @@ func _ready() -> void:
 		zr.name = "Zone_" + zid
 		add_child(zr)
 		_zone_roots[zid] = zr
+
+	_memorial_group = Node3D.new()
+	_memorial_group.name = "MemorialGraves"
+	get_zone_root("sanctuary").add_child(_memorial_group)
 
 	Chapter1BuilderScript.build_all(self)
 	Chapter2BuilderScript.build_all(self)
@@ -135,6 +149,10 @@ func _ready() -> void:
 	_player.play_sfx.connect(func(n: String) -> void: audio_mgr.play(n))
 	_player.combo_changed.connect(_on_combo_changed)
 	_player.summon_thrall_requested.connect(_on_summon_thrall)
+	_player.charge_progress.connect(func(r: float) -> void:
+		if _touch_root and _touch_root.has_method("set_charge_ratio"):
+			_touch_root.set_charge_ratio(r)
+	)
 	quest_mgr.state_changed.connect(_refresh_zone_hud)
 
 	for st in get_tree().get_nodes_in_group("gaze_statues"):
@@ -175,13 +193,48 @@ func _ready() -> void:
 		if saved.has("quests"):
 			quest_mgr.from_dict(saved["quests"])
 		_player.heirloom_bonus_dmg = quest_mgr.heirloom_bonus_dmg
+		_player.shatter_bonus_dmg = quest_mgr.shatter_bonus_dmg
 		_sync_world_from_save()
-		_apply_ng_plus_scaling()
 
+	_apply_settings_live()
+	_apply_ng_plus_scaling(false)
 	_set_active_zone_visibility("sanctuary")
+	_refresh_title_highlights()
 
 	if OS.get_cmdline_user_args().has("--capture-shot"):
 		_run_capture_sequence()
+
+
+func _apply_settings_live() -> void:
+	if settings_mgr == null:
+		return
+	var diff_id := String(settings_mgr.get_val("difficulty", "medium"))
+	var oath := bool(settings_mgr.get_val("oathbound", false))
+	var ddef := DifficultyConfigScript.get_def(diff_id, oath)
+	if _player:
+		_player.potion_refill_mult = float(ddef["potion_refill_mult"])
+		if _player.input_adapter:
+			_player.input_adapter.set_mode(String(settings_mgr.get_val("control_mode", "pc")))
+	if _cam and _cam.has_method("apply_settings"):
+		_cam.apply_settings(
+			String(settings_mgr.get_val("camera_projection", "perspective")),
+			bool(settings_mgr.get_val("camera_zoom_enabled", true)),
+			float(settings_mgr.get_val("camera_zoom_distance", 1.0)),
+			String(settings_mgr.get_val("occlusion_mode", "fade")),
+			bool(settings_mgr.get_val("screen_shake", true))
+		)
+	if _touch_root:
+		var cm := String(settings_mgr.get_val("control_mode", "pc"))
+		if _touch_root.has_method("set_control_mode"):
+			_touch_root.set_control_mode("dual_stick" if cm == "dual_stick" else "arcade")
+		if _touch_root.has_method("apply_appearance"):
+			_touch_root.apply_appearance(float(settings_mgr.get_val("touch_opacity", 0.82)), float(settings_mgr.get_val("touch_scale", 1.0)))
+		_touch_root.visible = settings_mgr.should_show_touch_hud()
+	var m_vol := float(settings_mgr.get_val("vol_master", 0.90))
+	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(0.001, m_vol)))
+	Engine.max_fps = int(settings_mgr.get_val("fps_cap", 60))
+	_apply_ng_plus_scaling(false)
+	_refresh_title_highlights()
 
 
 func get_zone_root(zid: String) -> Node3D:
@@ -198,19 +251,43 @@ func _set_active_zone_visibility(active_zid: String) -> void:
 		zr.process_mode = Node.PROCESS_MODE_INHERIT if on else Node.PROCESS_MODE_DISABLED
 
 
-func _apply_ng_plus_scaling() -> void:
+func _apply_ng_plus_scaling(refill_all: bool = false) -> void:
 	var ng := int(quest_mgr.ng_plus_level)
-	if ng <= 0:
-		return
-	var hp_mult := 1.0 + float(ng) * 0.35
-	var dmg_mult := 1.0 + float(ng) * 0.25
+	var diff_id := String(settings_mgr.get_val("difficulty", "medium")) if settings_mgr else "medium"
+	var oath := bool(settings_mgr.get_val("oathbound", false)) if settings_mgr else false
+	var ddef := DifficultyConfigScript.get_def(diff_id, oath)
+	var hp_mult := (1.0 + float(ng) * 0.35) * float(ddef["enemy_hp_mult"])
+	var dmg_mult := (1.0 + float(ng) * 0.25) * float(ddef["enemy_dmg_mult"])
+	var wind_mult := float(ddef["windup_mult"])
+	var xp_mult := (1.0 + float(ng) * 0.20) * float(ddef["xp_mult"])
+	var gold_mult := (1.0 + float(ng) * 0.20) * float(ddef["gold_mult"])
 	for e in get_tree().get_nodes_in_group("enemies"):
-		if not e.has_meta("base_max_hp"):
-			e.set_meta("base_max_hp", e.max_hp)
-			e.set_meta("base_dmg", e.attack_damage)
-		e.max_hp = int(round(float(e.get_meta("base_max_hp")) * hp_mult))
-		e.current_hp = mini(e.current_hp, e.max_hp)
-		e.attack_damage = int(round(float(e.get_meta("base_dmg")) * dmg_mult))
+		if e.has_method("apply_scaling"):
+			e.apply_scaling(hp_mult, dmg_mult, wind_mult, xp_mult, gold_mult, refill_all)
+
+
+func _rebuild_memorial_graves() -> void:
+	if _memorial_group == null:
+		return
+	for c in _memorial_group.get_children():
+		c.queue_free()
+	for i in range(quest_mgr.retired_heroes.size()):
+		var rh: Dictionary = quest_mgr.retired_heroes[i]
+		var pos := Vector3(-8.5 + float(i % 5) * 2.2, 0.0, -7.5 - float(int(i / 5)) * 2.2)
+		var gpath := "res://assets/models/kaykit/halloween/gravestone.gltf"
+		if ResourceLoader.exists(gpath):
+			var gs: Node3D = load(gpath).instantiate()
+			gs.position = pos
+			gs.scale = Vector3(0.85, 0.85, 0.85)
+			_memorial_group.add_child(gs)
+		var lbl := Label3D.new()
+		lbl.position = pos + Vector3(0, 1.55, 0)
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.font_size = 24
+		lbl.pixel_size = 0.006
+		lbl.modulate = ThemeFactoryScript.ACCENT_AMBER
+		lbl.text = "%s\nLv.%d %s" % [String(rh.get("name", "Hero")), int(rh.get("level", 1)), String(rh.get("class", "")).capitalize()]
+		_memorial_group.add_child(lbl)
 
 
 func _wire_enemy(enemy: Node3D) -> void:
@@ -254,6 +331,7 @@ func _sync_world_from_save() -> void:
 			mr.set_aligned_silent()
 	if _companion:
 		_companion.visible = quest_mgr.tomas_freed and quest_mgr.companion_enabled
+	_rebuild_memorial_graves()
 
 
 func _process(delta: float) -> void:
@@ -272,10 +350,13 @@ func _process(delta: float) -> void:
 
 	if _minimap and not _in_title:
 		var meta: Dictionary = ZONE_META[current_zone]
+		_minimap.zone_id = current_zone
 		_minimap.zone_center = meta["center"]
 		_minimap.zone_half_size = meta["half"]
 		_minimap.player_pos = _player.global_position
 		_minimap.player_yaw = _player.rotation.y
+		if _minimap.has_method("reveal_around_player"):
+			_minimap.reveal_around_player(save_sys, 2)
 		_minimap.show_companion = (_companion != null and _companion.visible)
 		if _companion: _minimap.companion_pos = _companion.global_position
 		var edots: Array[Dictionary] = []
@@ -294,7 +375,10 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _in_title: return
+	if _in_title:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and _modal_open != "":
+			_close_modal()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_C: _toggle_modal("skills")
@@ -302,8 +386,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_M: _toggle_modal("map")
 			KEY_J: _toggle_modal("codex")
 			KEY_T:
-				if _touch_root: _touch_root.visible = not _touch_root.visible
-			KEY_ESCAPE: _close_modal()
+				if settings_mgr:
+					var cur_on: bool = _touch_root.visible if _touch_root else false
+					settings_mgr.set_val("touch_hud_override", "off" if cur_on else "on")
+					settings_mgr.save_to_disk()
+					_apply_settings_live()
+			KEY_ESCAPE:
+				if _modal_open != "":
+					_close_modal()
+				else:
+					_toggle_modal("settings")
 
 
 func _start_game(load_existing: bool) -> void:
@@ -406,19 +498,25 @@ func _make_portal(pos: Vector3, target_zone: String, prompt: String, col: Color,
 		arch.scale = Vector3(1.12, 1.12, 1.12)
 		prop.add_child(arch)
 	var gate := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = Vector3(2.1, 2.7, 0.16)
-	gate.mesh = bm
-	var gm := StandardMaterial3D.new()
-	gm.albedo_color = Color(col.r, col.g, col.b, 0.34)
-	gm.emission_enabled = true
-	gm.emission = col
-	gm.emission_energy_multiplier = 1.45
-	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	gate.material_override = gm
+	var qm := QuadMesh.new()
+	qm.size = Vector2(2.35, 2.75)
+	gate.mesh = qm
+	if ResourceLoader.exists(PORTAL_SHADER):
+		var sm := ShaderMaterial.new()
+		sm.shader = load(PORTAL_SHADER)
+		sm.set_shader_parameter("color_inner", col.lightened(0.28))
+		sm.set_shader_parameter("color_outer", col.darkened(0.22))
+		gate.material_override = sm
+	else:
+		var gm := StandardMaterial3D.new()
+		gm.albedo_color = Color(col.r, col.g, col.b, 0.45)
+		gm.emission_enabled = true
+		gm.emission = col
+		gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		gate.material_override = gm
 	prop.add_child(gate)
-	prop.add_child(FXFactoryScript.make_ambient_motes(Vector3.ZERO, 1.0, col, 14))
+	prop.add_child(FXFactoryScript.make_portal_vortex(Vector3.ZERO, col))
 	var glow := OmniLight3D.new()
 	glow.light_color = col
 	glow.light_energy = 2.0
@@ -430,88 +528,144 @@ func _make_portal(pos: Vector3, target_zone: String, prompt: String, col: Color,
 	_portal_positions[owner_zone].append(pos)
 
 
-# ==================== UI (TITLE, HUD, DIALOGUE, CODEX, SKILLS, BAG+UPGRADE, MAP) ====================
+# ==================== UI (TITLE, HUD, DIALOGUE, CODEX, SKILLS, BAG+UPGRADE, MAP, SETTINGS) ====================
 
 func _make_panel_style(bg: Color, border: Color, bw: int = 2, radius: int = 8) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = border
-	sb.set_border_width_all(bw)
-	sb.set_corner_radius_all(radius)
-	sb.content_margin_left = 10
-	sb.content_margin_right = 10
-	sb.content_margin_top = 8
-	sb.content_margin_bottom = 8
-	return sb
+	return ThemeFactoryScript.make_box(bg, border, bw, radius, 10, 8)
+
+
+func _refresh_title_highlights() -> void:
+	for arch in _title_class_btns.keys():
+		var cb: Button = _title_class_btns[arch]
+		var sel: bool = (String(arch) == _title_selected_class)
+		cb.add_theme_stylebox_override("normal", ThemeFactoryScript.make_box(
+			Color(0.24, 0.16, 0.08, 0.96) if sel else ThemeFactoryScript.BG_BTN,
+			ThemeFactoryScript.ACCENT_AMBER if sel else ThemeFactoryScript.BORDER_BRONZE,
+			2 if sel else 1, 6
+		))
+	if settings_mgr:
+		var cur_d := String(settings_mgr.get_val("difficulty", "medium"))
+		for d_id in _title_diff_btns.keys():
+			var db: Button = _title_diff_btns[d_id]
+			var dsel: bool = (String(d_id) == cur_d)
+			db.add_theme_stylebox_override("normal", ThemeFactoryScript.make_box(
+				Color(0.16, 0.24, 0.36, 0.96) if dsel else ThemeFactoryScript.BG_PANEL,
+				ThemeFactoryScript.ACCENT_AMBER if dsel else Color(0.45, 0.42, 0.38, 0.8),
+				2 if dsel else 1, 6
+			))
 
 
 func _build_title_screen() -> void:
 	_title_overlay = Control.new()
 	_title_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_title_overlay.theme = ThemeFactoryScript.get_theme()
 	_hud.add_child(_title_overlay)
+
 	var vbox := VBoxContainer.new()
 	vbox.anchor_left = 0.5
 	vbox.anchor_right = 0.5
 	vbox.anchor_top = 0.06
-	vbox.offset_left = -320
-	vbox.offset_right = 320
+	vbox.offset_left = -360
+	vbox.offset_right = 360
 	_title_overlay.add_child(vbox)
+
 	var title := Label.new()
 	title.text = "ASHEN OATH"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 68)
-	title.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
+	title.add_theme_font_size_override("font_size", 66)
+	var disp_f := ThemeFactoryScript.get_display_font()
+	if disp_f:
+		title.add_theme_font_override("font", disp_f)
+	title.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.88))
 	title.add_theme_constant_override("shadow_offset_y", 4)
-	title.modulate = Color(0.98, 0.82, 0.36)
+	title.modulate = ThemeFactoryScript.ACCENT_AMBER
 	vbox.add_child(title)
+
 	var sub := Label.new()
-	sub.text = "THE BROKEN SUNBELL  •  CHAPTER 1"
+	sub.text = "THE BROKEN SUNBELL"
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sub.add_theme_font_size_override("font_size", 15)
-	sub.modulate = Color(0.88, 0.85, 0.92)
+	sub.add_theme_font_size_override("font_size", 16)
+	sub.modulate = ThemeFactoryScript.TEXT_IVORY
 	vbox.add_child(sub)
+
+	# Title Settings Gear Button (top-right)
+	var gear_btn := Button.new()
+	gear_btn.anchor_left = 1.0
+	gear_btn.anchor_right = 1.0
+	gear_btn.offset_left = -58
+	gear_btn.offset_right = -16
+	gear_btn.offset_top = 16
+	gear_btn.offset_bottom = 58
+	gear_btn.icon = ThemeFactoryScript.load_icon("gear_settings")
+	gear_btn.tooltip_text = "Settings"
+	gear_btn.pressed.connect(func() -> void: _toggle_modal("settings"))
+	_title_overlay.add_child(gear_btn)
 
 	var bot := VBoxContainer.new()
 	bot.anchor_left = 0.5
 	bot.anchor_right = 0.5
-	bot.anchor_top = 0.74
-	bot.offset_left = -310
-	bot.offset_right = 310
-	bot.add_theme_constant_override("separation", 12)
+	bot.anchor_top = 0.69
+	bot.offset_left = -330
+	bot.offset_right = 330
+	bot.add_theme_constant_override("separation", 10)
 	_title_overlay.add_child(bot)
+
 	var class_row := HBoxContainer.new()
 	class_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	class_row.add_theme_constant_override("separation", 12)
 	bot.add_child(class_row)
+	_title_class_btns.clear()
 	for pair in [["VANGUARD", "vanguard"], ["NIGHTSTALKER", "nightstalker"], ["VOIDWEAVER", "voidweaver"]]:
 		var cb := Button.new()
 		cb.text = pair[0]
-		cb.custom_minimum_size = Vector2(180, 42)
-		cb.add_theme_stylebox_override("normal", _make_panel_style(Color(0.07, 0.07, 0.12, 0.90), Color(0.82, 0.64, 0.28), 2, 6))
+		cb.custom_minimum_size = Vector2(180, 40)
 		var arch: String = pair[1]
 		cb.pressed.connect(func() -> void:
 			_title_selected_class = arch
 			_player.preview_origin_class(arch)
+			_refresh_title_highlights()
 			audio_mgr.play("swing_1", 0.05)
 		)
 		class_row.add_child(cb)
+		_title_class_btns[arch] = cb
+
+	var diff_row := HBoxContainer.new()
+	diff_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	diff_row.add_theme_constant_override("separation", 8)
+	bot.add_child(diff_row)
+	_title_diff_btns.clear()
+	for d_id in DifficultyConfigScript.MODES:
+		var ddef: Dictionary = DifficultyConfigScript.DEFS[d_id]
+		var db := Button.new()
+		db.text = "%s" % ddef["label"].to_upper()
+		db.custom_minimum_size = Vector2(118, 32)
+		var chosen_d: String = d_id
+		db.pressed.connect(func() -> void:
+			if settings_mgr:
+				settings_mgr.set_val("difficulty", chosen_d)
+				settings_mgr.save_to_disk()
+				_apply_settings_live()
+		)
+		diff_row.add_child(db)
+		_title_diff_btns[d_id] = db
+
 	var play_row := HBoxContainer.new()
 	play_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	play_row.add_theme_constant_override("separation", 14)
 	bot.add_child(play_row)
 	_continue_btn = Button.new()
 	_continue_btn.text = "CONTINUE"
-	_continue_btn.custom_minimum_size = Vector2(220, 54)
-	_continue_btn.add_theme_font_size_override("font_size", 22)
-	_continue_btn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.62, 0.12, 0.16, 0.96), Color(0.98, 0.78, 0.30), 2, 8))
+	_continue_btn.custom_minimum_size = Vector2(220, 50)
+	_continue_btn.add_theme_font_size_override("font_size", 20)
+	_continue_btn.add_theme_stylebox_override("normal", ThemeFactoryScript.make_box(Color(0.56, 0.14, 0.16, 0.96), ThemeFactoryScript.ACCENT_AMBER, 2, 8))
 	_continue_btn.visible = _has_saved_game
 	_continue_btn.pressed.connect(func() -> void: _start_game(true))
 	play_row.add_child(_continue_btn)
 	var play_btn := Button.new()
 	play_btn.text = "NEW GAME"
-	play_btn.custom_minimum_size = Vector2(220, 54)
-	play_btn.add_theme_font_size_override("font_size", 22)
-	play_btn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.16, 0.20, 0.36, 0.96), Color(0.86, 0.68, 0.30), 2, 8))
+	play_btn.custom_minimum_size = Vector2(220, 50)
+	play_btn.add_theme_font_size_override("font_size", 20)
+	play_btn.add_theme_stylebox_override("normal", ThemeFactoryScript.make_box(Color(0.14, 0.20, 0.34, 0.96), ThemeFactoryScript.BORDER_BRONZE, 2, 8))
 	play_btn.pressed.connect(func() -> void: _start_game(false))
 	play_row.add_child(play_btn)
 
@@ -521,159 +675,191 @@ func _build_hud() -> void:
 	_hud_root = Control.new()
 	_hud_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_root.theme = ThemeFactoryScript.get_theme()
 	_hud.add_child(_hud_root)
 
-	# Top-Left Frame
+	# Top-Left Frame (Compact HP / Mana / XP + Weapon Set A/B + Gold/Keys)
 	var tl_panel := PanelContainer.new()
-	tl_panel.position = Vector2(16, 14)
-	tl_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.05, 0.09, 0.80), Color(0.76, 0.60, 0.26, 0.9), 2, 8))
+	tl_panel.position = Vector2(14, 12)
+	tl_panel.add_theme_stylebox_override("panel", ThemeFactoryScript.make_box(ThemeFactoryScript.BG_PANEL, ThemeFactoryScript.BORDER_BRONZE, 2, 8, 10, 7))
 	_hud_root.add_child(tl_panel)
 	var tl := VBoxContainer.new()
-	tl.custom_minimum_size = Vector2(226, 0)
+	tl.custom_minimum_size = Vector2(224, 0)
 	tl.add_theme_constant_override("separation", 3)
 	tl_panel.add_child(tl)
 	_hp_lbl = Label.new()
-	_hp_lbl.add_theme_font_size_override("font_size", 13)
+	_hp_lbl.add_theme_font_size_override("font_size", 12)
 	tl.add_child(_hp_lbl)
 	_hp_bar = ProgressBar.new()
 	_hp_bar.custom_minimum_size = Vector2(220, 14)
 	_hp_bar.show_percentage = false
-	_hp_bar.add_theme_stylebox_override("fill", _make_panel_style(Color(0.86, 0.16, 0.20), Color(1, 0.4, 0.4), 0, 4))
+	_hp_bar.add_theme_stylebox_override("fill", ThemeFactoryScript.make_box(Color(0.86, 0.16, 0.20), Color(1, 0.42, 0.42), 0, 4, 0, 0))
 	tl.add_child(_hp_bar)
 	_mana_bar = ProgressBar.new()
 	_mana_bar.custom_minimum_size = Vector2(220, 9)
 	_mana_bar.show_percentage = false
-	_mana_bar.add_theme_stylebox_override("fill", _make_panel_style(Color(0.22, 0.50, 0.98), Color(0.5, 0.78, 1), 0, 4))
+	_mana_bar.add_theme_stylebox_override("fill", ThemeFactoryScript.make_box(Color(0.22, 0.52, 0.98), Color(0.5, 0.80, 1), 0, 4, 0, 0))
 	tl.add_child(_mana_bar)
 	_xp_bar = ProgressBar.new()
-	_xp_bar.custom_minimum_size = Vector2(220, 5)
+	_xp_bar.custom_minimum_size = Vector2(220, 4)
 	_xp_bar.show_percentage = false
-	_xp_bar.add_theme_stylebox_override("fill", _make_panel_style(Color(0.98, 0.80, 0.26), Color(1, 1, 1), 0, 2))
+	_xp_bar.add_theme_stylebox_override("fill", ThemeFactoryScript.make_box(ThemeFactoryScript.ACCENT_AMBER, Color(1, 1, 1), 0, 2, 0, 0))
 	tl.add_child(_xp_bar)
 	_xp_lbl = Label.new()
 	_weapon_lbl = Label.new()
 	_gold_lbl = Label.new()
 	_potion_lbl = Label.new()
 	for l in [_xp_lbl, _weapon_lbl, _gold_lbl, _potion_lbl]:
-		l.add_theme_font_size_override("font_size", 12)
+		l.add_theme_font_size_override("font_size", 11)
 		tl.add_child(l)
 
-	# Boss Bar Top-Center
+	# Boss Bar Top-Center (Cinzel serif)
 	_boss_box = VBoxContainer.new()
 	_boss_box.anchor_left = 0.5
 	_boss_box.anchor_right = 0.5
 	_boss_box.offset_left = -250
 	_boss_box.offset_right = 250
-	_boss_box.offset_top = 14
+	_boss_box.offset_top = 12
 	_boss_box.visible = false
 	_hud_root.add_child(_boss_box)
 	_boss_lbl = Label.new()
 	_boss_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_boss_lbl.add_theme_font_size_override("font_size", 18)
-	_boss_lbl.modulate = Color(1.0, 0.42, 0.36)
+	_boss_lbl.add_theme_font_size_override("font_size", 19)
+	var df := ThemeFactoryScript.get_display_font()
+	if df:
+		_boss_lbl.add_theme_font_override("font", df)
+	_boss_lbl.modulate = Color(1.0, 0.45, 0.36)
 	_boss_box.add_child(_boss_lbl)
 	_boss_bar = ProgressBar.new()
-	_boss_bar.custom_minimum_size = Vector2(480, 18)
+	_boss_bar.custom_minimum_size = Vector2(480, 16)
 	_boss_bar.show_percentage = false
-	_boss_bar.add_theme_stylebox_override("fill", _make_panel_style(Color(0.80, 0.10, 0.16), Color(1.0, 0.42, 0.28), 1, 4))
+	_boss_bar.add_theme_stylebox_override("fill", ThemeFactoryScript.make_box(Color(0.80, 0.10, 0.16), Color(1.0, 0.42, 0.28), 1, 4, 0, 0))
 	_boss_box.add_child(_boss_bar)
 
-	# Top-Right Minimap + Secrets + Quest Tracker + Menus
+	# Top-Right: Zone + Secrets X/Y + Fog-of-War Minimap + Settings Gear + SVG Modal Icons + Collapsible Quest Tracker
 	var tr := VBoxContainer.new()
 	tr.anchor_left = 1.0
 	tr.anchor_right = 1.0
-	tr.offset_left = -280
+	tr.offset_left = -268
 	tr.offset_right = -14
-	tr.offset_top = 14
+	tr.offset_top = 12
+	tr.add_theme_constant_override("separation", 4)
 	_hud_root.add_child(tr)
 	_zone_lbl = Label.new()
 	_zone_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	if df:
+		_zone_lbl.add_theme_font_override("font", df)
 	tr.add_child(_zone_lbl)
 	_secrets_lbl = Label.new()
 	_secrets_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_secrets_lbl.modulate = Color(1.0, 0.85, 0.32)
+	_secrets_lbl.modulate = ThemeFactoryScript.ACCENT_AMBER
 	tr.add_child(_secrets_lbl)
+
 	var mm_wrap := HBoxContainer.new()
 	mm_wrap.alignment = BoxContainer.ALIGNMENT_END
 	tr.add_child(mm_wrap)
 	_minimap = Control.new()
 	_minimap.set_script(MinimapScript)
-	_minimap.custom_minimum_size = Vector2(130, 110)
+	_minimap.custom_minimum_size = Vector2(138, 114)
 	mm_wrap.add_child(_minimap)
+
 	var menu_row := HBoxContainer.new()
 	menu_row.alignment = BoxContainer.ALIGNMENT_END
+	menu_row.add_theme_constant_override("separation", 4)
 	tr.add_child(menu_row)
-	for pair in [["[C]", "skills"], ["[I]", "inventory"], ["[J]", "codex"], ["[M]", "map"]]:
+	for entry in [["skills", "C", "skills"], ["bag", "I", "inventory"], ["codex", "J", "codex"], ["map", "M", "map"], ["gear_settings", "Esc", "settings"]]:
 		var btn := Button.new()
-		btn.text = pair[0]
-		var target_m: String = pair[1]
+		btn.icon = ThemeFactoryScript.load_icon(entry[0])
+		btn.tooltip_text = "%s [%s]" % [entry[2].capitalize(), entry[1]]
+		btn.custom_minimum_size = Vector2(36, 32)
+		var target_m: String = entry[2]
 		btn.pressed.connect(func() -> void: _toggle_modal(target_m))
 		menu_row.add_child(btn)
-	var quest_panel := PanelContainer.new()
-	quest_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.05, 0.09, 0.80), Color(0.76, 0.60, 0.26, 0.75), 1, 6))
-	tr.add_child(quest_panel)
+
+	var qt_toggle := Button.new()
+	qt_toggle.text = "Quest"
+	qt_toggle.custom_minimum_size = Vector2(68, 22)
+	qt_toggle.size_flags_horizontal = Control.SIZE_SHRINK_END
+	qt_toggle.pressed.connect(func() -> void:
+		_quest_collapsed = not _quest_collapsed
+		if _quest_panel: _quest_panel.visible = not _quest_collapsed
+	)
+	tr.add_child(qt_toggle)
+
+	_quest_panel = PanelContainer.new()
+	_quest_panel.add_theme_stylebox_override("panel", ThemeFactoryScript.make_box(ThemeFactoryScript.BG_PANEL, Color(0.78, 0.60, 0.26, 0.72), 1, 6, 8, 6))
+	tr.add_child(_quest_panel)
 	_quest_lbl = Label.new()
 	_quest_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_quest_lbl.add_theme_font_size_override("font_size", 11)
 	_quest_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_quest_lbl.custom_minimum_size = Vector2(246, 0)
-	_quest_lbl.modulate = Color(0.94, 0.94, 0.98)
-	quest_panel.add_child(_quest_lbl)
+	_quest_lbl.custom_minimum_size = Vector2(236, 0)
+	_quest_panel.add_child(_quest_lbl)
 
-	# Combo Hit Counter (Right-Center, P5 Arcade Juice!)
+	# Combo Hit Counter (Right-Center)
 	_combo_lbl = Label.new()
 	_combo_lbl.anchor_left = 1.0
 	_combo_lbl.anchor_right = 1.0
-	_combo_lbl.anchor_top = 0.42
+	_combo_lbl.anchor_top = 0.44
 	_combo_lbl.offset_left = -260
 	_combo_lbl.offset_right = -24
 	_combo_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_combo_lbl.add_theme_font_size_override("font_size", 28)
-	_combo_lbl.modulate = Color(1.0, 0.85, 0.25)
+	_combo_lbl.modulate = ThemeFactoryScript.ACCENT_AMBER
 	_combo_lbl.visible = false
 	_hud_root.add_child(_combo_lbl)
 
-	# Optional Mobile Touch Controls Toggle ([T])
-	_touch_root = Control.new()
-	_touch_root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_touch_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_touch_root.visible = false
+	# Full Multi-Touch Mobile HUD (Arcade & Dual-Stick, fixes broken ROLL button!)
+	var touch := Control.new()
+	touch.set_script(TouchHUDScript)
+	touch.visible = false
+	touch.move_vector_changed.connect(func(v: Vector2) -> void:
+		if _player and _player.input_adapter: _player.input_adapter.touch_move = v
+	)
+	touch.aim_vector_changed.connect(func(v: Vector2) -> void:
+		if _player and _player.input_adapter: _player.input_adapter.touch_aim = v
+	)
+	touch.attack_pressed.connect(func() -> void: _player.begin_touch_attack())
+	touch.attack_released.connect(func() -> void: _player.release_touch_attack())
+	touch.dodge_pressed.connect(func() -> void:
+		if _player and _player.input_adapter: _player.input_adapter.buffer_action("dodge")
+	)
+	touch.swap_pressed.connect(func() -> void: _player.swap_weapon())
+	touch.potion_pressed.connect(func() -> void: _player.use_potion())
+	touch.interact_pressed.connect(func() -> void: _player.trigger_contextual_action())
+	touch.skill_pressed.connect(func(idx: int) -> void: _player.cast_active_slot(idx))
+	_touch_root = touch
 	_hud_root.add_child(_touch_root)
-	var atk_btn := Button.new()
-	atk_btn.text = "⚔ ATK"
-	atk_btn.anchor_left = 1.0
-	atk_btn.anchor_top = 1.0
-	atk_btn.offset_left = -120
-	atk_btn.offset_top = -170
-	atk_btn.custom_minimum_size = Vector2(96, 56)
-	atk_btn.pressed.connect(func() -> void: _player.perform_attack())
-	_touch_root.add_child(atk_btn)
-	var roll_btn := Button.new()
-	roll_btn.text = "↺ ROLL"
-	roll_btn.anchor_left = 1.0
-	roll_btn.anchor_top = 1.0
-	roll_btn.offset_left = -226
-	roll_btn.offset_top = -170
-	roll_btn.custom_minimum_size = Vector2(96, 56)
-	roll_btn.pressed.connect(func() -> void: _player.trigger_contextual_action())
-	_touch_root.add_child(roll_btn)
 
-	# Bottom-Center Action Bar
+	# Bottom-Center Action Bar: Contextual Hand Glyph + 4 Radial-Cooldown Skill Tiles
 	var bc := VBoxContainer.new()
 	bc.anchor_left = 0.5
 	bc.anchor_right = 0.5
 	bc.anchor_top = 1.0
 	bc.anchor_bottom = 1.0
-	bc.offset_left = -380
-	bc.offset_right = 380
-	bc.offset_top = -124
-	bc.offset_bottom = -12
+	bc.offset_left = -360
+	bc.offset_right = 360
+	bc.offset_top = -132
+	bc.offset_bottom = -10
+	bc.add_theme_constant_override("separation", 4)
 	_hud_root.add_child(bc)
+
+	var prompt_row := HBoxContainer.new()
+	prompt_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	prompt_row.add_theme_constant_override("separation", 6)
+	bc.add_child(prompt_row)
+	_prompt_icon = TextureRect.new()
+	_prompt_icon.texture = ThemeFactoryScript.load_icon("hand_interact")
+	_prompt_icon.custom_minimum_size = Vector2(22, 22)
+	_prompt_icon.expand_mode = TextureRect.EXPAND_FIT_WIDTH_PROPORTIONAL
+	_prompt_icon.visible = false
+	prompt_row.add_child(_prompt_icon)
 	_prompt_lbl = Label.new()
 	_prompt_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_prompt_lbl.add_theme_font_size_override("font_size", 18)
-	_prompt_lbl.modulate = Color(1.0, 0.88, 0.28)
-	bc.add_child(_prompt_lbl)
+	_prompt_lbl.add_theme_font_size_override("font_size", 16)
+	_prompt_lbl.modulate = ThemeFactoryScript.ACCENT_AMBER
+	prompt_row.add_child(_prompt_lbl)
+
 	var skill_row := HBoxContainer.new()
 	skill_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	skill_row.add_theme_constant_override("separation", 8)
@@ -681,37 +867,41 @@ func _build_hud() -> void:
 	_skill_buttons.clear()
 	for i in range(4):
 		var sb := Button.new()
-		sb.custom_minimum_size = Vector2(156, 40)
-		sb.add_theme_stylebox_override("normal", _make_panel_style(Color(0.07, 0.07, 0.13, 0.92), Color(0.78, 0.62, 0.26), 2, 6))
+		sb.set_script(RadialSkillButtonScript)
 		var slot := i
 		sb.pressed.connect(func() -> void: _player.cast_active_slot(slot))
 		skill_row.add_child(sb)
 		_skill_buttons.append(sb)
 	_log_lbl = Label.new()
 	_log_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_log_lbl.text = "WASD: Move | LMB/Hold: Combo/Spin | Space: Roll | Tab: Ethereal | 1-4: Skills | E: Talk/Interact"
+	_log_lbl.add_theme_font_size_override("font_size", 11)
+	_log_lbl.text = "WASD: Move | LMB/Hold: Combo/Spin | Space: Roll | Tab: Swap A/B | 1-4: Skills | E: Interact | Esc: Settings"
 	bc.add_child(_log_lbl)
 
-	# Modal Panel
+	# Modal Panel (wider for Paperdoll Inventory & Settings tabs)
 	_modal_panel = PanelContainer.new()
 	_modal_panel.anchor_left = 0.5
 	_modal_panel.anchor_right = 0.5
 	_modal_panel.anchor_top = 0.5
 	_modal_panel.anchor_bottom = 0.5
-	_modal_panel.offset_left = -390
-	_modal_panel.offset_right = 390
-	_modal_panel.offset_top = -265
-	_modal_panel.offset_bottom = 265
-	_modal_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.06, 0.11, 0.96), Color(0.86, 0.68, 0.30), 2, 10))
+	_modal_panel.offset_left = -430
+	_modal_panel.offset_right = 430
+	_modal_panel.offset_top = -280
+	_modal_panel.offset_bottom = 280
+	_modal_panel.add_theme_stylebox_override("panel", ThemeFactoryScript.make_box(ThemeFactoryScript.BG_PANEL_DARK, ThemeFactoryScript.BORDER_BRONZE, 2, 10, 14, 12))
 	_modal_panel.visible = false
-	_hud_root.add_child(_modal_panel)
+	_hud.add_child(_modal_panel)
+	_modal_panel.theme = ThemeFactoryScript.get_theme()
 	var mv := VBoxContainer.new()
 	_modal_panel.add_child(mv)
 	var header := HBoxContainer.new()
 	mv.add_child(header)
 	_modal_title = Label.new()
 	_modal_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_modal_title.modulate = Color(0.96, 0.82, 0.38)
+	_modal_title.add_theme_font_size_override("font_size", 18)
+	if df:
+		_modal_title.add_theme_font_override("font", df)
+	_modal_title.modulate = ThemeFactoryScript.ACCENT_AMBER
 	header.add_child(_modal_title)
 	var close_btn := Button.new()
 	close_btn.text = "Close [Esc]"
@@ -760,7 +950,7 @@ func _refresh_zone_hud() -> void:
 	_zone_lbl.text = meta["name"]
 	var total: int = int(meta["secrets_total"])
 	var found: int = save_sys.count_secrets_in_zone(current_zone)
-	_secrets_lbl.text = "★ Secrets: %d / %d" % [found, total] if total > 0 else String(meta.get("subtitle", ""))
+	_secrets_lbl.text = "Secrets: %d / %d" % [found, total] if total > 0 else String(meta.get("subtitle", ""))
 	if _quest_lbl:
 		_quest_lbl.text = quest_mgr.get_tracker_text(current_zone)
 
@@ -830,7 +1020,7 @@ func _on_interacted_prop(prop: Node) -> void:
 			if save_sys.mark_secret_found("courtyard", "relic_sword"):
 				audio_mgr.play("secret")
 				_player.multiclass.oath_shards += 1
-				var relic: Dictionary = _player.loot.generate_loot(_player.level + 1, "relic")
+				var relic: Dictionary = _player.loot.generate_loot(_player.level + 1, "unique")
 				_player.loot.add_to_bag(relic)
 				_spawn_loot_orb(prop.global_position, {"kind": "gold", "amount": 80}, Color(1.0, 0.85, 0.25), true)
 				_refresh_zone_hud()
@@ -856,7 +1046,7 @@ func _on_interacted_prop(prop: Node) -> void:
 			if quest_mgr.well_tosses >= 3:
 				if save_sys.mark_secret_found("courtyard", "hungry_well"):
 					audio_mgr.play("secret")
-					var ring: Dictionary = _player.loot.generate_loot(_player.level + 1, "relic")
+					var ring: Dictionary = _player.loot.generate_loot(_player.level + 1, "unique")
 					_player.loot.add_to_bag(ring)
 					_on_combat_log("SECRET! The Well burps up a Relic: %s!" % ring["name"])
 					_refresh_zone_hud()
@@ -878,7 +1068,7 @@ func _on_chest_opened(cid: String, pos: Vector3, is_gold: bool) -> void:
 		return
 	audio_mgr.play("secret" if is_gold else "coin")
 	_spawn_loot_orb(pos, {"kind": "gold", "amount": 120 if is_gold else 55}, Color(1.0, 0.85, 0.25), true)
-	var item: Dictionary = _player.loot.generate_loot(_player.level + (1 if is_gold else 0), "relic" if is_gold else "rare")
+	var item: Dictionary = _player.loot.generate_loot(_player.level + (1 if is_gold else 0), "unique" if is_gold else "magic")
 	var rcol: Color = LootSystemScript.RARITY_COLORS.get(item["rarity"], Color.WHITE)
 	_spawn_loot_orb(pos + Vector3(0.6, 0, 0.5), {"kind": "item", "item": item}, rcol, true)
 	_on_combat_log("Opened %s Chest!" % ("Golden" if is_gold else "Crypt"))
@@ -992,9 +1182,10 @@ func _on_enemy_died(enemy_node: Node3D, was_takedown: bool) -> void:
 		_on_combat_log("KEY DROPPED: Blighted Abbey Gate Key!")
 
 	if enemy_node.is_boss or enemy_node.is_miniboss or randf() < 0.50:
-		var rarity := "epic" if enemy_node.is_boss else ("rare" if enemy_node.is_miniboss else "")
-		var item: Dictionary = _player.loot.generate_loot(_player.level, rarity)
-		var rcol: Color = LootSystemScript.RARITY_COLORS.get(item["rarity"], Color.WHITE)
+		var rarity := "unique" if enemy_node.is_boss else ("set" if (enemy_node.is_miniboss and randf() < 0.35) else "")
+		var ddef := DifficultyConfigScript.get_def(String(settings_mgr.get_val("difficulty", "medium")), bool(settings_mgr.get_val("oathbound", false)))
+		var item: Dictionary = _player.loot.generate_loot(_player.level + int(quest_mgr.ng_plus_level), rarity, float(ddef["unique_bonus_weight"]), float(ddef["set_bonus_weight"]))
+		var rcol: Color = LootSystemScript.get_rarity_color(String(item["rarity"]))
 		_spawn_loot_orb(enemy_node.global_position + Vector3(0.5, 0, -0.4), {"kind": "item", "item": item}, rcol, true)
 
 	if enemy_node.is_boss:
@@ -1039,11 +1230,28 @@ func _on_boss_phase_changed(boss_name: String, phase: int) -> void:
 
 
 func _on_player_died() -> void:
-	quest_mgr.record_death("The Dark")
+	var killer := String(_player.last_attacker_name) if _player else "The Dark"
+	quest_mgr.record_death(killer)
+	var diff_id := String(settings_mgr.get_val("difficulty", "medium")) if settings_mgr else "medium"
+	var oath := bool(settings_mgr.get_val("oathbound", false)) if settings_mgr else false
+	var death_msg := "Returned to Ashen Village — enemies KEEP the scars you carved!"
+	if oath:
+		save_sys.reset_all_enemies()
+		for e in get_tree().get_nodes_in_group("enemies"):
+			e.respawn_full()
+		_apply_ng_plus_scaling(true)
+		death_msg = "Oathbound Reset — ALL foes rise anew!"
+	elif diff_id == "hard":
+		for e in get_tree().get_nodes_in_group("enemies"):
+			if e.is_boss and not e.is_dead:
+				var next_hp := DifficultyConfigScript.get_boss_hp_after_death(e.max_hp, e.current_hp, diff_id, false)
+				e.apply_persisted_hp(next_hp)
+				save_sys.record_enemy_hp(e.enemy_uid, next_hp)
+		death_msg = "Returned to Ashen Village (Hard: bosses recovered 10% HP)."
 	_save_progress()
 	_player.full_heal()
 	_teleport_to_zone("sanctuary")
-	_on_combat_log("Returned to Village Ember — enemies KEEP the scars you carved!")
+	_on_combat_log(death_msg)
 
 
 func _on_hud_updated(state: Dictionary) -> void:
@@ -1054,24 +1262,34 @@ func _on_hud_updated(state: Dictionary) -> void:
 	_mana_bar.value = state["mana"]
 	_xp_bar.max_value = state["xp_needed"]
 	_xp_bar.value = state["xp"]
-	_xp_lbl.text = "Lv.%d %s  •  SP %d  •  Shards %d" % [state["level"], _player.origin_class.capitalize(), _player.multiclass.skill_points, _player.multiclass.oath_shards]
+	var diff_tag := String(settings_mgr.get_val("difficulty", "medium")).capitalize() if settings_mgr else "Medium"
+	var ob_tag := " • OATH" if (settings_mgr and bool(settings_mgr.get_val("oathbound", false))) else ""
+	_xp_lbl.text = "Lv.%d %s  •  %s%s  •  SP %d" % [state["level"], _player.origin_class.capitalize(), diff_tag, ob_tag, _player.multiclass.skill_points]
 	_weapon_lbl.text = "[Tab] %s [%s]" % [state["weapon_name"], state["weapon_type"].to_upper()]
-	_gold_lbl.text = "Gold: %d  Keys: %d" % [state["gold"], quest_mgr.keys.size()]
+	_gold_lbl.text = "Gold: %d  Keys: %d  Shards: %d" % [state["gold"], quest_mgr.keys.size(), _player.multiclass.oath_shards]
 	_potion_lbl.text = "[Q] Potions: %.2f / %d" % [state["potions"], state["max_potions"]]
-	_prompt_lbl.text = state["prompt"]
+	var ptxt := String(state["prompt"])
+	_prompt_lbl.text = ptxt
+	if _prompt_icon:
+		_prompt_icon.visible = (ptxt != "")
+	if _touch_root and _touch_root.has_method("set_context_active"):
+		_touch_root.set_context_active(ptxt != "", ptxt.contains("TAKEDOWN"))
 	var bar: Array = state["active_bar"]
 	var cds: Dictionary = state["cooldowns"]
 	for i in range(4):
 		var sid: String = bar[i] if i < bar.size() else ""
+		var btn = _skill_buttons[i]
 		if sid == "":
-			_skill_buttons[i].text = "[%d] —" % (i + 1)
-			_skill_buttons[i].disabled = true
+			if btn.has_method("update_slot"):
+				btn.update_slot(str(i + 1), "—", 0.0, 1.0, false, ThemeFactoryScript.BORDER_BRONZE)
 		else:
 			var def: Dictionary = _player.multiclass.get_skill_def(sid)
 			var rem: float = float(cds.get(sid, 0.0))
-			var glyph: String = String(SKILL_GLYPHS.get(sid, "◆"))
-			_skill_buttons[i].text = "[%d] %s %s%s" % [i + 1, glyph, def.get("name", sid), (" (%.1fs)" % rem) if rem > 0.0 else ""]
-			_skill_buttons[i].disabled = rem > 0.0
+			var max_cd: float = float(def.get("cooldown", 4.0))
+			var cost: int = int(def.get("mana_cost", 10))
+			var col: Color = def.get("color", ThemeFactoryScript.ACCENT_AMBER)
+			if btn.has_method("update_slot"):
+				btn.update_slot(str(i + 1), String(def.get("name", sid)), rem, max_cd, _player.current_mana >= cost, col)
 
 
 func _on_combo_changed(count: int) -> void:
@@ -1092,7 +1310,7 @@ func _on_mirror_aligned(mid: String, is_aligned: bool) -> void:
 		_on_combat_log("Looking Glass aligned! (%d / 2)" % quest_mgr.mirrors_aligned)
 		if quest_mgr.mirrors_aligned >= 2:
 			_player.multiclass.oath_shards += 1
-			var relic: Dictionary = _player.loot.generate_loot(_player.level + 2, "mythic")
+			var relic: Dictionary = _player.loot.generate_loot(_player.level + 2, "unique")
 			_player.loot.add_to_bag(relic)
 			_on_combat_log("ALL MIRRORS ALIGNED! Granted Mythic Odyssey item: %s!" % relic["name"])
 		_save_progress()
@@ -1129,9 +1347,14 @@ func _on_combat_log(msg: String) -> void:
 
 
 func _spawn_floating_text(world_pos: Vector3, text_val: String, color_val: Color, is_big: bool) -> void:
+	if settings_mgr and not bool(settings_mgr.get_val("damage_numbers", true)):
+		return
 	var ft := Label3D.new()
 	ft.set_script(FloatingTextScript)
 	ft.setup(text_val, color_val, is_big)
+	if settings_mgr:
+		var s := float(settings_mgr.get_val("damage_number_scale", 1.0))
+		ft.pixel_size *= s
 	add_child(ft)
 	ft.global_position = world_pos
 
@@ -1208,12 +1431,17 @@ func _rebuild_modal() -> void:
 						quest_mgr.ending_choice = "reforge"
 						quest_mgr.unlock_lore("lore_12_ending_reforge")
 						quest_mgr.ng_plus_level += 1
+						save_sys.reset_all_enemies()
+						for e in get_tree().get_nodes_in_group("enemies"):
+							e.respawn_full()
+						_apply_ng_plus_scaling(true)
 						_save_progress()
 						_open_codex_entry("lore_12_ending_reforge")
 					elif act == "end_shatter":
 						quest_mgr.ending_choice = "shatter"
 						quest_mgr.unlock_lore("lore_13_ending_shatter")
-						_player.weapons[1]["base_damage"] += 15.0
+						quest_mgr.shatter_bonus_dmg += 15.0
+						_player.shatter_bonus_dmg = quest_mgr.shatter_bonus_dmg
 						_save_progress()
 						_open_codex_entry("lore_13_ending_shatter")
 					elif act == "reply":
@@ -1295,81 +1523,36 @@ func _rebuild_modal() -> void:
 							srow.add_child(sbtn)
 					_modal_body.add_child(srow)
 		"inventory":
-			_modal_title.text = "Forge, Gems & 100%% Resale  (Gold: %d | Bag: %d/%d)" % [_player.loot.gold, _player.loot.inventory.size(), _player.loot.max_bag_slots]
-			var gem_lbl := Label.new()
-			gem_lbl.text = "Loose Gems: %s" % (", ".join(_player.loot.gems) if not _player.loot.gems.is_empty() else "None")
-			_modal_body.add_child(gem_lbl)
-			for slot in _player.loot.equipped_armor.keys():
-				var it: Dictionary = _player.loot.equipped_armor[slot]
-				var upg := int(it.get("upgrade_lvl", 0))
-				var row := HBoxContainer.new()
-				var elbl := Label.new()
-				elbl.text = "[%s] %s +%d" % [slot.to_upper(), it["name"], upg]
-				elbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				row.add_child(elbl)
-				if upg < 5:
-					var ubtn := Button.new()
-					var ucost := 50 * (upg + 1)
-					ubtn.text = "+1 (%dg)" % ucost
-					ubtn.disabled = _player.loot.gold < ucost
-					var uid: int = int(it["uid"])
-					ubtn.pressed.connect(func() -> void:
-						_player.loot.upgrade_item(uid)
-						_player.recompute_stats(false)
-						audio_mgr.play("levelup")
-						_save_progress()
-						_rebuild_modal()
-					)
-					row.add_child(ubtn)
-				if not _player.loot.gems.is_empty() and it["sockets"].has(""):
-					var gbtn := Button.new()
-					gbtn.text = "Socket"
-					var iuid: int = int(it["uid"])
-					var gname: String = _player.loot.gems[0]
-					gbtn.pressed.connect(func() -> void:
-						_player.loot.socket_gem_in_item(iuid, gname)
-						_player.recompute_stats(false)
-						audio_mgr.play("coin")
-						_save_progress()
-						_rebuild_modal()
-					)
-					row.add_child(gbtn)
-				_modal_body.add_child(row)
-			var sep := Label.new()
-			sep.text = "\n--- Bag Items (100% Resale & Affixes) ---"
-			_modal_body.add_child(sep)
-			for it in _player.loot.inventory.duplicate():
-				var row := HBoxContainer.new()
-				var delta_d: Dictionary = _player.loot.get_stat_delta_vs_equipped(it)
-				var afx: String = String(it.get("affix", ""))
-				var afx_txt := (" [%s]" % LootSystemScript.AFFIX_DEFS[afx]["name"]) if afx != "" and LootSystemScript.AFFIX_DEFS.has(afx) else ""
-				var lbl := Label.new()
-				lbl.text = "%s%s (M:%+.0f HP:%+.0f) %dg" % [it["name"], afx_txt, delta_d["might"], delta_d["hp"], it["gold_value"]]
-				lbl.modulate = LootSystemScript.RARITY_COLORS.get(it["rarity"], Color.WHITE)
-				lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				row.add_child(lbl)
-				if it["slot"] != "weapon":
-					var ebtn := Button.new()
-					ebtn.text = "Equip"
-					var uid: int = int(it["uid"])
-					ebtn.pressed.connect(func() -> void:
-						_player.loot.equip_armor_from_bag(uid)
-						_player.recompute_stats(false)
-						_save_progress()
-						_rebuild_modal()
-					)
-					row.add_child(ebtn)
-				var sbtn := Button.new()
-				sbtn.text = "Sell"
-				var suid: int = int(it["uid"])
-				sbtn.pressed.connect(func() -> void:
-					_player.loot.sell_item_full_value(suid)
-					audio_mgr.play("coin")
-					_save_progress()
-					_rebuild_modal()
-				)
-				row.add_child(sbtn)
-				_modal_body.add_child(row)
+			_modal_title.text = "Forge, Gear & Gems  (Gold: %d | Bag: %d/%d)" % [_player.loot.gold, _player.loot.inventory.size(), _player.loot.max_bag_slots]
+			var inv := VBoxContainer.new()
+			inv.set_script(InventoryModalScript)
+			inv.build(_player)
+			inv.state_changed.connect(func() -> void:
+				_modal_title.text = "Forge, Gear & Gems  (Gold: %d | Bag: %d/%d)" % [_player.loot.gold, _player.loot.inventory.size(), _player.loot.max_bag_slots]
+				audio_mgr.play("coin")
+				_save_progress()
+			)
+			_modal_body.add_child(inv)
+		"settings":
+			_modal_title.text = "Pause & Settings"
+			var sm := VBoxContainer.new()
+			sm.set_script(SettingsModalScript)
+			sm.build(settings_mgr, _in_title)
+			sm.settings_changed.connect(func() -> void: _apply_settings_live())
+			sm.resume_requested.connect(_close_modal)
+			sm.save_requested.connect(func() -> void:
+				_save_progress()
+				_on_combat_log("Game saved.")
+			)
+			sm.quit_to_title_requested.connect(func() -> void:
+				_close_modal()
+				_in_title = true
+				_player.input_blocked = true
+				_cam.orbit_title = true
+				_hud_root.visible = false
+				_title_overlay.visible = true
+			)
+			_modal_body.add_child(sm)
 		"map":
 			_modal_title.text = "World Map  •  Sunbell Shards: %d / 5  (3 Acts • 5 Chapters)" % quest_mgr.sunbell_shards
 			var wmap := Control.new()
@@ -1391,20 +1574,29 @@ func _rebuild_modal() -> void:
 			wmap.reset_requested.connect(func() -> void:
 				save_sys.reset_all_enemies()
 				for e in get_tree().get_nodes_in_group("enemies"): e.respawn_full()
-				_apply_ng_plus_scaling()
+				_apply_ng_plus_scaling(true)
 				_save_progress()
 				_close_modal()
 			)
 			wmap.retire_requested.connect(func() -> void:
-				quest_mgr.retire_hero("Oathbound #%d" % (quest_mgr.retired_heroes.size() + 1), _player.origin_class, _player.level)
+				if not quest_mgr.can_retire(_player.level):
+					_on_combat_log("Reach Lv.8 or slay The Crypt Warden (Ch.1) to retire a Legacy Hero.")
+					_close_modal()
+					return
+				var hname := "Oathbound #%d" % (quest_mgr.retired_heroes.size() + 1)
+				var hweapon: Dictionary = _player.loot.make_heirloom_weapon(hname, _player.origin_class, _player.level)
+				quest_mgr.heirloom_weapons.append(hweapon.duplicate(true))
+				_player.loot.add_to_bag(hweapon)
+				quest_mgr.retire_hero(hname, _player.origin_class, _player.level)
 				_player.heirloom_bonus_dmg = quest_mgr.heirloom_bonus_dmg
 				save_sys.reset_all_enemies()
 				for e in get_tree().get_nodes_in_group("enemies"): e.respawn_full()
-				_apply_ng_plus_scaling()
+				_apply_ng_plus_scaling(true)
+				_rebuild_memorial_graves()
 				_save_progress()
 				_close_modal()
 				_teleport_to_zone("sanctuary")
-				_on_combat_log("Hero retired to Ember! Legacy Heirloom (+%.0f dmg, NG+%d)!" % [quest_mgr.heirloom_bonus_dmg, quest_mgr.ng_plus_level])
+				_on_combat_log("%s laid in the Village Memorial! Claimed Unique %s (NG+%d)!" % [hname, hweapon["name"], quest_mgr.ng_plus_level])
 			)
 			_modal_body.add_child(wmap)
 

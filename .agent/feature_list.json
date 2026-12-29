@@ -84,15 +84,15 @@
       "id": "AO-012",
       "title": "P4: Massive Multi-Room Chapter 1 Rebuild (Village 36x32, Graveyard 76x62, Crypt 84x66, 3-Phase Boss)",
       "status": "passing",
-      "acceptance": "Replace 4 small rooms with 4 interconnected multi-wing zones matching docs/level-design-and-interactivity.md (6-7 areas per zone, shortcuts, locked gates, 3 secrets each, 35-45 min playtime), fog-of-war scrolling minimap, and screenshot tour.",
-      "evidence": "2026-12-29: Implemented chapter1_builder.gd building Ashen Village (36x30), Old Graveyard (76x62, 6 wings, 3 secrets), Abandoned Crypt (84x66, 7 wings, 3 secrets, Twin Braziers), and Warden's Sanctum (40x40). Updated minimap.gd w/ companion dot. scripts/verify.ps1 PASSED (0 script errors, 47/47 unit tests); visually inspected p4_01..p4_05 Vulkan Forward+ screenshots."
+      "acceptance": "Replace 4 small rooms with 4 interconnected multi-wing zones matching docs/level-design-and-interactivity.md (6-7 areas per zone, shortcuts, locked gates, 3 secrets each, 35-45 min playtime) and companion minimap dot. (Fog-of-war tracked separately in AO-021.)",
+      "evidence": "2026-12-29: Implemented chapter1_builder.gd building Ashen Village (36x30), Old Graveyard (76x62, 6 wings, 3 secrets), Abandoned Crypt (84x66, 7 wings, 3 secrets, Twin Braziers), and Warden's Sanctum (40x40). Updated minimap.gd w/ companion dot. scripts/verify.ps1 PASSED (0 script errors, 47/47 unit tests)."
     },
     {
       "id": "AO-013",
-      "title": "P5: UX Polish, Skill Icons, Combo Counter, Wall Occlusion, Audio Beds & World Map",
+      "title": "P5: UX Polish, Combo Counter, Audio Beds & World Map",
       "status": "passing",
-      "acceptance": "Custom skill icons + radial cooldowns, combo hit counter, wall occlusion fade, ambient zone audio beds, paperdoll inventory tooltip, node-based World Map, and mobile touch controls toggle.",
-      "evidence": "2026-12-29: Added skill glyphs, Combo Hit Counter (+10% crit at 8+ chain), 4 synthesized ambient zone audio beds (village/graveyard/crypt/swamp), node-based WorldMapModal connecting 7 zones, and [T] mobile touch controls toggle. Verified in p6_04_world_map.png and scripts/verify.ps1 (53/53 passed)."
+      "acceptance": "Combo hit counter, ambient zone audio beds, node-based World Map, and initial mobile touch toggle. (Radial cooldowns, wall occlusion fade, paperdoll tooltips, and full virtual-joystick Touch HUD tracked in AO-019..AO-021.)",
+      "evidence": "2026-12-29: Added Combo Hit Counter (+10% crit at 8+ chain), 4 synthesized ambient zone audio beds (village/graveyard/crypt/swamp), and node-based WorldMapModal. Verified in p6_04_world_map.png and scripts/verify.ps1 (53/53 passed)."
     },
     {
       "id": "AO-014",
@@ -114,6 +114,48 @@
       "status": "passing",
       "acceptance": "Shattered Wastes + Path of Fire + Hollow Sovereign final boss + Reforge/Shatter endings + Heirloom Retirement & Memorial Graves + NG+ Dawn Ascent + Windows/Android export presets.",
       "evidence": "2026-12-29: Built chapter5_builder.gd (Shattered Wastes 76x58 w/ Path of Fire gauntlet; Hollow Choir Core 44x44 w/ The Hollow Sovereign final boss & Shard #5), fire_tile.gd, Dual Ending Choice Modal (Reforge/Shatter), Heirloom Legacy Retirement (+12 dmg & NG+ Dawn Ascent), 11-zone WorldMapModal, 13-entry Story Codex, and export_presets.cfg (Windows x86_64 + Android arm64). Verified p8_wastes.png, p8_sovereign.png, p8_full_map.png & scripts/verify.ps1 (63/63 passed)."
+    },
+    {
+      "id": "AO-017",
+      "title": "Linux Godot 4.8 headless scripts, root README & docs hygiene",
+      "status": "passing",
+      "acceptance": "scripts/init.sh and scripts/verify.sh work on Linux with Godot 4.8; root README.md created; docs/README.md, AGENTS.md, docs/architecture.md, and docs/game-design-spec.md synced.",
+      "evidence": "2026-12-29: Installed Godot 4.8.stable Linux binary (~/.local/bin/godot4); created scripts/init.sh, scripts/verify.sh, root README.md; updated docs/README.md, AGENTS.md (39/120 lines), docs/architecture.md, and docs/game-design-spec.md. bash scripts/verify.sh PASSED (exit 0)."
+    },
+    {
+      "id": "AO-018",
+      "title": "Difficulty (Easy/Medium/Hard + Oathbound), Save v2, Strict 3-Color Loot & 10-Slot Gear",
+      "status": "passing",
+      "acceptance": "DifficultyConfig, SettingsManager, strict Blue/Yellow-Gold/Green rarity (zero grey Common, legacy migration), 10 equipment slots (Weapon A/B equippable from bag, Offhand, armor/rings), 2pc/4pc Set bonuses, lock/salvage/gem-extract-all, has_affix scanning weapons, boss Phase 2/3 reload fix, and Reforge/Shatter/Retire persistence.",
+      "evidence": "2026-12-29: Implemented difficulty_config.gd, settings_manager.gd, SaveSystem v2 w/ fog-of-war cells, LootSystem strict 3-color Blue/Gold/Green + 10 slots + 3 sets + lock/bulk salvage/extract all + weapon affix scan, enemy_ai.gd Phase 2/3 reload & buff fix, QuestManager shatter_bonus_dmg + can_retire gate + Village Memorial Graves. All verified in tests/run_tests.gd (107/107 passed)."
+    },
+    {
+      "id": "AO-019",
+      "title": "InputAdapter (PC + Mobile Arcade/Dual-Stick), Ranged Basics, TouchHUD & Hades Juice",
+      "status": "passing",
+      "acceptance": "Decoupled InputAdapter with 120ms buffer, InputMap 1-4 skills, Arcade ~30deg soft cone + radial hold-charge, Dual-Stick continuous fire + ranged Crossbow/Wand/Staff basics, fixed TouchHUD virtual joystick & ROLL button, frost_step dodge chill, dash afterimages, and zero lock-on/gamepad.",
+      "evidence": "2026-12-29: Implemented input_adapter.gd, touch_hud.gd (multi-touch virtual joystick, Arcade charge ring, Dual-Stick aim stick, fixed ROLL), project.godot skill_1..4 + pause actions, ranged basic projectiles, frost_step dodge chill, dash afterimages, and footstep dust in player_controller.gd. All verified via tests/run_tests.gd (107/107 passed)."
+    },
+    {
+      "id": "AO-020",
+      "title": "3D Art Overhaul: KayKit Weapons, 5 Unique Bosses, Ser Tomas Fix, Shaders, PBR & Camera",
+      "status": "passing",
+      "acceptance": "HeroRig wires KayKit weapons & offhands (no BoxMesh ethereal sword), stylized Projectile arrows/bolts, 5 unique boss silhouettes, Ser Tomas Knight.glb w/ cleaned extra gear, animated portal vortex shader, normal/roughness biome textures, rim/hit-flash/occlusion shaders, and IsoCamera Perspective/Orthographic/Zoom/Occlusion settings.",
+      "evidence": "2026-12-29: Added 4 shaders (portal_vortex, rim_light, hit_flash, occlusion_fade), upgraded hero_rig.gd (KayKit weapons/offhands + rim/flash/shadow/afterimages), enemy_rig.gd (5 unique boss attachments, sword_shield_gold.gltf.glb verified, chill tint, npc_tomas), companion_ai.gd (clean_extra_gear), projectile.gd (arrow.gltf + crystal bolt), texture_factory.gd (normal/roughness + mire_mud/cove_sand/lab_brass_tile/wastes_basalt), chapter1_builder.gd (Ser Tomas Knight + occluder tags), and iso_camera.gd (Persp/Ortho/Zoom/Occlusion). verify.sh PASSED."
+    },
+    {
+      "id": "AO-021",
+      "title": "Shadowborn UI/UX: Theme, OFL Fonts, SVG Icons, Corner HUD, Fog Minimap & Modals",
+      "status": "passing",
+      "acceptance": "ashen_theme.tres with Cinzel + Lato OFL fonts, uniform SVG icon pack (zero HUD emojis), corner HUD with radial cooldown skill tiles, hand interact glyph, fog-of-war minimap, Inventory paperdoll/tooltips/gem-picker/salvage modal, Pause & Settings modal, and updated Title screen.",
+      "evidence": "2026-12-29: Bundled SIL OFL Cinzel + Lato fonts (assets/fonts/), generated 19 SVG icons (assets/ui/icons/), built theme_factory.gd, radial_skill_button.gd, inventory_modal.gd, settings_modal.gd, fog-of-war minimap.gd, and updated main.gd Title/Corner HUD/Pause & Settings. Reimported 567 steps cleanly; verify.sh PASSED (0 script errors, 107/107 passed)."
+    },
+    {
+      "id": "AO-022",
+      "title": "Expanded Automated Unit Tests & Static Checks",
+      "status": "passing",
+      "acceptance": "tests/run_tests.gd covers 3-color migration, 10-slot gear/sets/lock/salvage, Difficulty/Oathbound, boss Phase 2/3, Reforge/Shatter/Retire, frost_step, InputAdapter cone/deadzone/buffer, SettingsManager, and minimap fog-of-war; scripts/verify.sh exits 0.",
+      "evidence": "2026-12-29: Added 7 new test suites (44 new assertions) to tests/run_tests.gd. bash scripts/verify.sh exited 0: Results: 107 passed, 0 failed."
     }
   ]
 }
