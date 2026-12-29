@@ -1,0 +1,19 @@
+# Secrets & environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
+
+# Godot 4 generated import cache (recreated automatically on open/--import)
+.godot/
+
+# Local agent scratch (keep tracked harness files in .agent/)
+.agent/scratch/
+.agent/logs/

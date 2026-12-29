@@ -1,0 +1,76 @@
+# Progress Log
+
+Rolling handoff file for autonomous agent sessions. Keep entries **short and factual** so fresh sessions orient in seconds without burning tokens.
+
+## Current State
+- **Repo:** Empty git repository initialized with `origin` pointing to `https://github.com/Gautam7352/Ashen-Oath.git` (0 commits yet).
+- **Harness:** Installed lean `AGENTS.md`, `CLAUDE.md` pointer, `scripts/init.ps1`, `scripts/verify.ps1`, `.agent/feature_list.json`, `.agent/workflows.md`, and `docs/architecture.md`.
+
+## Next Exact Step
+- Playtest the expanded **Chapter 1** (`godot --path .`). Next milestone: **P5 (`AO-013`)** (custom skill icons + radial cooldowns, combo counter, wall occlusion fade, ambient zone audio beds, node World Map, mobile touch controls) followed by **P6 (`AO-014`: Chapter 2 — The Blighted Abbey & Mire)**.
+
+## Session Log
+### 2026-12-29 — Phases P1–P4 Complete: Story, Interactivity, Ranged Combat, Companion & Massive Chapter 1 (`AO-009`..`AO-012`)
+- **P1 (`AO-009`):** Built `story_data.gd`, `quest_manager.gd`, `training_dummy.gd`, reactive NPC dialogue modal (**Bram**, **Vespera**, **Pip**, **Ser Tomas** reacting to deaths/last killer/boss/secrets), `[J]` Story Codex, and HUD Quest Tracker.
+- **P2 (`AO-010`):** Built reusable interactive prop library under `scripts/world/props/`: `locked_gate.gd`, `explosive_cask.gd`, `spike_trap.gd`, `cracked_wall.gd`, `treasure_chest.gd`, `brazier_interact.gd`, plus **Hungry Well**, **Sword in the Stone**, **Sliding Bookcase**, and **Lore Stones**.
+- **P3 (`AO-011`):** Built `projectile.gd` (ranged arrows/dark bolts), `companion_ai.gd` (**Ser Tomas** rescue + follow/fight/barks), **Bell-Keeper Ghoul** & **Ossuary Lich-Acolyte** mini-bosses, **3-phase Crypt Warden** (summons spectral Wraiths in Phase 2!), **6 build-defining loot affixes**, stat delta comparison (`M:+/- HP:+/-`), and **Blacksmith `+1..+5` upgrading** preserving 100% resale.
+- **P4 (`AO-012`):** Built `chapter1_builder.gd` expanding Chapter 1 **3–4× larger**: **Ashen Village (36×30)**, **Old Graveyard & Chapel Ruins (76×62, 6 wings, 3 secrets)**, **Abandoned Crypt (84×66, 7 wings, 3 secrets, Twin Braziers)**, and **Warden's Sanctum (40×40)**; upgraded `minimap.gd` w/ companion dot.
+- **Verification:** `scripts/verify.ps1` **PASSED** (`0` script errors, **`Results: 47 passed, 0 failed`**). Visually inspected `p4_01_village.png` .. `p4_05_sanctum_big.png` on Forward+ Vulkan 1.4 RTX 3060.
+
+### 2026-12-29 — Deep Narrative, Level Design & P1–P8 Production Master Plan
+- **Completed:** Researched *Shadowborn*'s full scope (5+ chapters, 8–10 hrs, Heirloom retirement, mercenaries, riddles/lore notes) plus *Hades*/*Death's Door*/*Torchlight* level-design & retention loops. Authored 3 master planning docs under `docs/`:
+  - `docs/story-and-world-bible.md` (*The Dimming & Broken Sunbell* premise, Hollow Choir twist, gameplay-narrative death integration, reactive cast Bram/Vespera/Pip/Ser Tomas, 5-chapter arc, dual endings, Heirloom graves)
+  - `docs/level-design-and-interactivity.md` (3–4x larger multi-room ASCII blueprints for Village 36×32, Graveyard 76×62, Crypt 84×66, 3-phase Sanctum 40×40; 13 interactive world mechanics; build-defining loot affixes & +1..+5 upgrades)
+  - `docs/production-master-plan.md` (elaborate 8-phase roadmap `P1`→`P8` seeded into `.agent/feature_list.json` as `AO-009`..`AO-016`).
+- **Open questions:** Awaiting user green light (or tweaks to story/scope) to start implementing **P1 (`AO-009`)**.
+
+### 2026-12-29 — Commercial-Grade CC0 KayKit 3D Overhaul (`AO-008`)
+- **Completed:** Replaced all boxy placeholder meshes with **312 imported CC0 1.0 Public Domain KayKit assets** (`assets/models/kaykit/`, license preserved in `LICENSE_CC0.txt`):
+  - **Real rigged & animated Heroes (`hero_rig.gd`):** `Knight.glb`, `Rogue_Hooded.glb`, `Mage.glb` with smooth crossfaded skeletal clips (`Idle`, `Running_A`, `1H_Melee_Attack_Slice_Diagonal`, `1H_Melee_Attack_Slice_Horizontal`, `1H_Melee_Attack_Chop`, `2H_Melee_Attack_Spin`, `Dodge_Forward`, `Spellcast_Raise`, `Cheer`, `Death_A`) + `handslot.r` Ethereal blade attachment & ground selection ring.
+  - **Real rigged Enemies, Boss & NPCs (`enemy_rig.gd`):** `Skeleton_Warrior.glb`, `Skeleton_Rogue.glb`, translucent violet `Skeleton_Mage.glb` Wraiths, 1.85x obsidian-and-crimson **Skeleton King — The Crypt Warden** (Phase 2 fire particles & ring), `Barbarian.glb` Blacksmith, `Mage.glb` Mystic.
+  - **Diorama Worlds (`main.gd`):** Built 4 rich scenes using Dungeon Remastered (`203 .glb`) + Halloween Cemetery (`63 .gltf`) kits: **Ashen Village**, **Old Graveyard** (mausoleum, fences, graves, coffins, dead trees, jack-o'-lanterns, Sword in the Stone), **Abandoned Crypt** (shielded gothic pillars, crimson doorway, sliding bookcase w/ gold chest & coin stacks), **Warden's Sanctum** (cathedral arena, skull candles, rubble, rim-lit boss spotlight).
+  - **Post-FX, Particles & Combat Juice (`fx_factory.gd`, `enemy_ai.gd`, `player_controller.gd`, `main.tscn`):** **Forward+ Vulkan 1.4** with **ACES Filmic tone mapping, real SSAO, Bloom/Glow, Color Grading**, `GPUParticles3D` flames/motes/portal glow, **mouse-cursor aiming**, real `Death_A` corpse collapse, and sleek **floating 3D HP bar quads**.
+- **Visual QA Fixes:** Tuned Wraith shader emission (`1.45 -> 0.52`) to reveal hood/robe/skull silhouette; cleared Title Screen campfire/portal sightline; rotated Boss Arena pillars clear of southern camera; added translucent glowing portal gateway panes; verified zero warnings/errors.
+- **Verification:** `scripts/verify.ps1` **PASSED** (0 script errors, **31/31 unit tests**); visually verified `v2_01_title.png` .. `v2_05_boss.png` under Forward+ SSAO on RTX 3060.
+
+### 2026-12-29 — Real 3D Game Upgrade & Visual QA (`AO-007`)
+- **Completed:** Replaced prototype capsules/slabs with a complete stylized dark-fantasy ARPG grounded in deeper *Shadowborn* research:
+  - **Real 3D Characters (`hero_rig.gd`, `enemy_rig.gd`):** Articulated **Vanguard**, **Nightstalker**, and **Voidweaver** heroes (live class preview on Title Screen, weapon mesh morph Iron Longsword ↔ Phantom Fang, flowing capes, glowing visors, shields/daggers/staves); **Crypt Skeleton**, **Mourning Wraith**, **Moss/Blight Slime**, towering 2-phase **The Crypt Warden** boss, hammering **Blacksmith**, and robed **Mystic** NPCs.
+  - **Art & Atmosphere (`texture_factory.gd`, `slash_vfx.gd`, `main.gd`):** Seamless procedural cobble, mossy turf, crypt tile, sanctum stone, brick, and wood textures; crescent melee slash arcs & shatter bursts; flickering campfire & braziers; golden fireflies; gothic arches, pillars, sarcophagi, tombstones, Sword in the Stone, sliding bookcase chest, breakable crates/urns, and 3D rarity loot beams.
+  - **Audio (`generate_audio.py`, `audio_manager.gd`):** Synthesized & imported 17 WAV SFX + seamless explore/boss ambient music loops.
+  - **Combat Feel & UI (`player_controller.gd`, `iso_camera.gd`, `minimap.gd`, `main.gd`):** 3-hit melee combo, **hold-to-charge spin cleave**, dash-roll tumble with i-frames, hitstop, camera shake & takedown zoom punch, ornate gold-bordered HUD, live **Minimap**, gem socketing & unsocketing UI, and Title Screen.
+- **Visual QA Fixes (from real Vulkan 1.4 screenshots):** Fixed `receive_shadow` runtime error, `_spawn_floating_text` tree ordering, `BoxMesh` UV tiling (`uv1_scale` X/Y), zone spacing (`0/120/240/360`) + dark horizon skirts so zones no longer float in view, crisp `Label3D` sizes, and `"Boss Arena"` subtitle in Warden's Sanctum.
+- **Verification:** `scripts/verify.ps1` **PASSED** (0 script errors, **31 passed, 0 failed**); captured & visually inspected `.agent/shots/01_title_screen.png` .. `04_boss_sanctum.png` with zero Vulkan errors.
+
+### 2026-12-29 — M2 & M3 Playable Vertical Slice (`AO-005`, `AO-006`)
+- **Completed:** Built full playable **Shadowborn-inspired Chapter 1 vertical slice**:
+  - `MultiClassManager` (Vanguard, Nightstalker, Voidweaver trees, cross-class active bar, Oath Shards, free respec)
+  - `LootSystem` (Common→Mythic drops, 40-slot bag, gem sockets with free extraction, 100% full-value resale)
+  - `SaveSystem` (versioned JSON offline save + `.bak` fallback, idempotent secrets, Forgiving-mode enemy HP persistence)
+  - `EnemyAI` (chase, crimson telegraph wind-ups, knockback, stun/stagger, 2-phase **The Crypt Warden** boss)
+  - `FloatingText`, `Interactable`, upgraded `PlayerController` (4 active skills, dodge i-frames, takedowns, XP/leveling, passive+kill potion refill)
+  - `main.gd` procedural 4-area world (**Sanctuary Hub**, **Ashen Courtyard** w/ *Relic Sword* secret, **Haunted Nave** w/ spectral Wraiths & *Sliding Crypt Wall* lever secret, **Warden's Sanctum** boss arena), boss HP bar, and modal menus (`[C]` Skills, `[I]` Bag/Resale, `[M]` Fast-Travel & Oathbound Reset).
+- **Fixes:** Fixed 2 strict GDScript type-inference errors in `main.gd`; hardened `scripts/verify.ps1` to prefer `godot_console` and fail on `SCRIPT ERROR` / `Parse Error`.
+- **Verification:** `scripts/verify.ps1` exited **0** (zero script errors, **31 passed, 0 failed**).
+
+### 2026-12-29 — Godot 4.8 install, project scaffold & M1 Combat Sandbox (`AO-002`, `AO-004`)
+- **Completed:** Installed **Godot Engine v4.8.stable** via `winget`. Scaffolded `project.godot`, `scenes/boot/main.tscn`, `DamagePipeline`, `StatsComponent`, `PlayerController` (movement, dodge i-frames, Physical ↔ Ethereal swap, contextual takedown, kill-refilled potions), `EnemyDummy` (Crypt Skeleton + spectral Mourning Wraith), `IsoCamera`, `Main` HUD, and zero-dependency `tests/run_tests.gd`.
+- **Verification:** `scripts/init.ps1` found `godot.exe`; `scripts/verify.ps1` exited **0** (headless boot check + unit tests passed).
+- **Open questions:** Playtest feel & camera angle tuning before expanding into M2 systems.
+
+### 2026-12-29 — Engine selection: Godot 4.x (GDScript) (`AO-002` in progress)
+- **Completed:** Evaluated Unity 6 LTS, Godot 4.x, and Three.js specifically for autonomous Antigravity agents. Selected **Godot 4.x (GDScript)** (100% text `.tscn`/`.tres`/`.gd` assets, zero GUID/meta fragility, fast headless CLI checks, native Android/PC/Web export). Updated `docs/architecture.md`, `docs/technical-architecture.md`, `AGENTS.md`, `scripts/init.ps1`, and `scripts/verify.ps1`.
+- **Machine probe:** `node`, `npm`, `dotnet`, `python`, `git` installed; `godot`/`godot4` and Unity Editor not installed.
+- **Open questions:** Approval to install Godot 4.x globally (`winget`) so we can scaffold and run headless tests.
+
+### 2026-12-29 — Shadowborn reverse-engineering & docs (`AO-003`)
+- **Completed:** Researched *Shadowborn* (`com.onemb.shadowborn`, Viva Games Studios, Unity) and wrote complete clean-room implementation docs under `docs/`:
+  - `docs/README.md` (index + legal clean-room note)
+  - `docs/shadowborn-reverse-engineering.md` (verified vs. inferred teardown, core loop, classes, loot, economy, strengths/flaws)
+  - `docs/game-design-spec.md` (Ashen-Oath GDD: 8 original archetypes, multi-classing, controls, combat/takedowns, damage types, gems/rarity, 6-chapter campaign, 5 reusable puzzle types, QoL improvements)
+  - `docs/technical-architecture.md` (Unity 6 URP layout, core systems, JSON data schemas, combat/XP/potion formulas, mobile performance budgets, M0–M4 roadmap)
+- **Open questions:** Confirm engine choice (`Unity 6 LTS URP` vs `Godot 4.x` vs other) before starting `AO-002`.
+
+### 2026-12-29 — Harness setup
+- **Completed:** Created cost-effective, result-oriented autonomous agent harness (`AO-001`).
+- **Open questions:** Target engine/language/framework not yet specified; commit/push left for user confirmation.

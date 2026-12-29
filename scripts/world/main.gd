@@ -1,0 +1,1119 @@
+extends Node3D
+
+## Ashen-Oath — Complete Story-Driven, Interconnected Multi-Room Chapter 1 ARPG.
+## Wires Chapter1Builder (3-4x larger zones), StoryData, QuestManager, CompanionAI (Ser Tomas),
+## Interactive Props (Gates, Explosive Casks, Spike Traps, Cracked Walls, Chests, Twin Braziers,
+## Hungry Well, Training Dummy), Reactive NPC Dialogue, [J] Codex, +1..+5 Upgrading & Affixes.
+
+const Chapter1BuilderScript := preload("res://scripts/world/zones/chapter1_builder.gd")
+const StoryDataScript := preload("res://scripts/narrative/story_data.gd")
+const QuestManagerScript := preload("res://scripts/narrative/quest_manager.gd")
+const CompanionAIScript := preload("res://scripts/ai/companion_ai.gd")
+const EnemyAIScript := preload("res://scripts/ai/enemy_ai.gd")
+const InteractableScript := preload("res://scripts/world/interactable.gd")
+const LootDropScript := preload("res://scripts/world/loot_drop.gd")
+const FloatingTextScript := preload("res://scripts/world/floating_text.gd")
+const SaveSystemScript := preload("res://scripts/core/save_system.gd")
+const MultiClassScript := preload("res://scripts/character/multi_class_manager.gd")
+const LootSystemScript := preload("res://scripts/loot/loot_system.gd")
+const FXFactoryScript := preload("res://scripts/visuals/fx_factory.gd")
+const AudioManagerScript := preload("res://scripts/audio/audio_manager.gd")
+const MinimapScript := preload("res://scripts/ui/minimap.gd")
+const SlashVFXScript := preload("res://scripts/visuals/slash_vfx.gd")
+
+const ZONE_META: Dictionary = {
+	"sanctuary": {"name": "Ashen Village", "subtitle": "Safe Haven", "center": Vector3(0, 0, 0), "half": Vector2(18, 15), "spawn": Vector3(0, 1.0, 5.2), "secrets_total": 0},
+	"courtyard": {"name": "Old Graveyard", "subtitle": "", "center": Vector3(140, 0, 0), "half": Vector2(38, 31), "spawn": Vector3(140, 1.0, 24.5), "secrets_total": 3},
+	"nave": {"name": "Abandoned Crypt", "subtitle": "", "center": Vector3(280, 0, 0), "half": Vector2(42, 33), "spawn": Vector3(280, 1.0, 25.0), "secrets_total": 3},
+	"sanctum": {"name": "Warden's Sanctum", "subtitle": "Boss Arena", "center": Vector3(440, 0, 0), "half": Vector2(20, 20), "spawn": Vector3(440, 1.0, 13.5), "secrets_total": 0},
+}
+
+var current_zone: String = "sanctuary"
+var save_sys
+var quest_mgr
+var audio_mgr
+var _companion: Node3D = null
+var _sliding_wall: Node3D = null
+var _active_boss: Node3D = null
+var _modal_open: String = "" # "", "skills", "inventory", "map", "dialogue", "codex"
+var _dialogue_data: Dictionary = {}
+var _in_title: bool = true
+var _flicker_lights: Array[Dictionary] = []
+var _portal_positions: Dictionary = {}
+var _secret_positions: Dictionary = {}
+var _model_cache: Dictionary = {}
+var _time: float = 0.0
+var _hitstop_timer: float = 0.0
+
+@onready var _player: Node3D = $Player
+@onready var _cam: Camera3D = $IsoCamera
+@onready var _hud: CanvasLayer = $HUD
+
+var _title_overlay: Control
+var _hud_root: Control
+var _hp_bar: ProgressBar
+var _hp_lbl: Label
+var _mana_bar: ProgressBar
+var _xp_bar: ProgressBar
+var _xp_lbl: Label
+var _weapon_lbl: Label
+var _gold_lbl: Label
+var _potion_lbl: Label
+var _zone_lbl: Label
+var _secrets_lbl: Label
+var _quest_lbl: Label
+var _prompt_lbl: Label
+var _log_lbl: Label
+var _skill_buttons: Array[Button] = []
+var _boss_box: VBoxContainer
+var _boss_lbl: Label
+var _boss_bar: ProgressBar
+var _minimap: Control
+var _modal_panel: PanelContainer
+var _modal_title: Label
+var _modal_body: VBoxContainer
+
+
+func _ready() -> void:
+	save_sys = SaveSystemScript.new()
+	quest_mgr = QuestManagerScript.new()
+	audio_mgr = AudioManagerScript.new()
+	add_child(audio_mgr)
+
+	Chapter1BuilderScript.build_all(self)
+	_build_companion()
+	_build_hud()
+	_build_title_screen()
+
+	_player.hud_updated.connect(_on_hud_updated)
+	_player.combat_log.connect(_on_combat_log)
+	_player.interacted_prop.connect(_on_interacted_prop)
+	_player.player_died.connect(_on_player_died)
+	_player.spawn_floating_text.connect(_spawn_floating_text)
+	_player.impact_feel.connect(_on_impact_feel)
+	_player.play_sfx.connect(func(n: String) -> void: audio_mgr.play(n))
+	quest_mgr.state_changed.connect(_refresh_zone_hud)
+
+	for enemy in get_tree().get_nodes_in_group("enemies"):
+		_wire_enemy(enemy)
+
+	for prop in get_tree().get_nodes_in_group("interactables"):
+		if prop.has_signal("interacted"):
+			prop.interacted.connect(_on_interacted_prop)
+	for b in get_tree().get_nodes_in_group("breakables"):
+		if b.has_signal("smashed"):
+			b.smashed.connect(_on_breakable_smashed)
+	for c in get_tree().get_nodes_in_group("explosive_casks"):
+		c.exploded.connect(_on_cask_exploded)
+	for w in get_tree().get_nodes_in_group("cracked_walls"):
+		w.wall_shattered.connect(_on_wall_shattered)
+	for ch in get_tree().get_nodes_in_group("chests"):
+		ch.chest_opened.connect(_on_chest_opened)
+	for br in get_tree().get_nodes_in_group("braziers"):
+		br.brazier_lit.connect(_on_brazier_lit)
+
+	_player.input_blocked = true
+	_cam.orbit_title = true
+	_hud_root.visible = false
+	_title_overlay.visible = true
+
+	var saved: Dictionary = save_sys.load_state()
+	if not saved.is_empty():
+		_player.load_save_dict(saved)
+		if saved.has("quests"):
+			quest_mgr.from_dict(saved["quests"])
+		_sync_world_from_save()
+
+	if OS.get_cmdline_user_args().has("--capture-shot"):
+		_run_capture_sequence()
+
+
+func _wire_enemy(enemy: Node3D) -> void:
+	enemy.set_player_ref(_player)
+	enemy.died.connect(_on_enemy_died)
+	enemy.hp_changed.connect(_on_enemy_hp_changed)
+	if enemy.has_signal("boss_phase_changed"):
+		enemy.boss_phase_changed.connect(_on_boss_phase_changed)
+	if enemy.has_signal("summon_requested"):
+		enemy.summon_requested.connect(_on_boss_summon)
+
+
+func _build_companion() -> void:
+	_companion = CharacterBody3D.new()
+	_companion.set_script(CompanionAIScript)
+	_companion.set_player_ref(_player)
+	_companion.bark.connect(func(txt: String, pos: Vector3) -> void: _spawn_floating_text(pos, txt, Color(0.55, 1.0, 0.72), false))
+	_companion.visible = false
+	add_child(_companion)
+
+
+func _sync_world_from_save() -> void:
+	for enemy in get_tree().get_nodes_in_group("enemies"):
+		enemy.apply_persisted_hp(save_sys.get_enemy_hp(enemy.enemy_uid, enemy.max_hp))
+	if save_sys.count_secrets_in_zone("nave") > 0 and _sliding_wall:
+		_sliding_wall.position.x -= 4.8
+	for g in get_tree().get_nodes_in_group("locked_gates"):
+		if quest_mgr.opened_gates.has(g.gate_id):
+			g.open_gate(true)
+	for ch in get_tree().get_nodes_in_group("chests"):
+		if quest_mgr.opened_chests.has(ch.chest_id):
+			ch.set_opened_silent()
+	for w in get_tree().get_nodes_in_group("cracked_walls"):
+		if quest_mgr.broken_walls.has(w.wall_id):
+			w.shatter_instant()
+	for br in get_tree().get_nodes_in_group("braziers"):
+		if quest_mgr.brazier_lit_ids.has(br.brazier_id):
+			br.light_now(true)
+	if _companion:
+		_companion.visible = quest_mgr.tomas_freed and quest_mgr.companion_enabled
+
+
+func _process(delta: float) -> void:
+	_time += delta
+	if _hitstop_timer > 0.0:
+		_hitstop_timer -= delta
+		if _hitstop_timer <= 0.0:
+			Engine.time_scale = 1.0
+
+	for fl in _flicker_lights:
+		var light: OmniLight3D = fl["node"]
+		var base_e: float = fl["energy"]
+		light.light_energy = base_e * (0.86 + 0.14 * sin(_time * 9.5 + fl["phase"]) + 0.06 * sin(_time * 22.0))
+
+	if _minimap and not _in_title:
+		var meta: Dictionary = ZONE_META[current_zone]
+		_minimap.zone_center = meta["center"]
+		_minimap.zone_half_size = meta["half"]
+		_minimap.player_pos = _player.global_position
+		_minimap.player_yaw = _player.rotation.y
+		_minimap.show_companion = (_companion != null and _companion.visible)
+		if _companion: _minimap.companion_pos = _companion.global_position
+		var edots: Array[Dictionary] = []
+		for e in get_tree().get_nodes_in_group("enemies"):
+			if not e.is_dead and e.zone_id == current_zone:
+				edots.append({"pos": e.global_position, "boss": e.is_boss, "spectral": e.is_spectral})
+		_minimap.enemy_dots = edots
+		var pdots: Array[Vector3] = []
+		for v in _portal_positions.get(current_zone, []): pdots.append(v)
+		_minimap.portal_dots = pdots
+		var sdots: Array[Vector3] = []
+		if save_sys.count_secrets_in_zone(current_zone) < int(meta["secrets_total"]):
+			for v in _secret_positions.get(current_zone, []): sdots.append(v)
+		_minimap.secret_dots = sdots
+		_minimap.queue_redraw()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _in_title: return
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_C: _toggle_modal("skills")
+			KEY_I: _toggle_modal("inventory")
+			KEY_M: _toggle_modal("map")
+			KEY_J: _toggle_modal("codex")
+			KEY_ESCAPE: _close_modal()
+
+
+func _start_game(load_existing: bool) -> void:
+	_in_title = false
+	_title_overlay.visible = false
+	_hud_root.visible = true
+	_player.input_blocked = false
+	_cam.orbit_title = false
+	if not load_existing:
+		save_sys.reset_all_enemies()
+		save_sys.secrets_found.clear()
+		for e in get_tree().get_nodes_in_group("enemies"):
+			e.respawn_full()
+	_teleport_to_zone("sanctuary")
+	audio_mgr.play("secret", 0.04, -10.0)
+
+
+func _on_impact_feel(shake: float, hitstop_sec: float, zoom: float) -> void:
+	if _cam:
+		_cam.add_shake(shake)
+		if zoom > 0.0: _cam.zoom_punch(zoom)
+	if hitstop_sec > 0.0:
+		Engine.time_scale = 0.08
+		_hitstop_timer = hitstop_sec * 0.08
+
+
+# ==================== BUILDER HOOKS (called by Chapter1Builder) ====================
+
+func _place(path: String, pos: Vector3, yaw_deg: float = 0.0, s: float = 1.0) -> Node3D:
+	if not _model_cache.has(path):
+		if ResourceLoader.exists(path):
+			_model_cache[path] = load(path)
+		else:
+			return null
+	var packed: PackedScene = _model_cache[path]
+	var inst: Node3D = packed.instantiate()
+	inst.position = pos
+	inst.rotation_degrees.y = yaw_deg
+	inst.scale = Vector3(s, s, s)
+	add_child(inst)
+	return inst
+
+
+func _make_lantern_light(pos: Vector3, col: Color, energy: float, r: float = 13.0, with_fire: bool = true) -> void:
+	var light := OmniLight3D.new()
+	light.position = pos + Vector3(0, 0.6, 0)
+	light.light_color = col
+	light.omni_range = r
+	add_child(light)
+	_flicker_lights.append({"node": light, "energy": energy, "phase": randf() * 6.28})
+	if with_fire:
+		add_child(FXFactoryScript.make_fire_particles(pos, col.lightened(0.25), col.darkened(0.25), 0.72))
+
+
+func _make_portal(pos: Vector3, target_zone: String, prompt: String, col: Color, owner_zone: String) -> void:
+	var prop := Area3D.new()
+	prop.set_script(InteractableScript)
+	prop.interact_type = "portal"
+	prop.target_zone = target_zone
+	prop.prompt_text = prompt
+	prop.position = pos
+	prop.add_to_group("interactables")
+	var gate := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(2.2, 2.8, 0.14)
+	gate.mesh = bm
+	var gm := StandardMaterial3D.new()
+	gm.albedo_color = Color(col.r, col.g, col.b, 0.36)
+	gm.emission_enabled = true
+	gm.emission = col
+	gm.emission_energy_multiplier = 1.65
+	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gate.material_override = gm
+	prop.add_child(gate)
+	prop.add_child(FXFactoryScript.make_ambient_motes(Vector3.ZERO, 1.0, col, 16))
+	var glow := OmniLight3D.new()
+	glow.light_color = col
+	glow.light_energy = 2.4
+	glow.omni_range = 9.0
+	prop.add_child(glow)
+	add_child(prop)
+	if not _portal_positions.has(owner_zone):
+		_portal_positions[owner_zone] = []
+	_portal_positions[owner_zone].append(pos)
+
+
+# ==================== UI (TITLE, HUD, DIALOGUE, CODEX, SKILLS, BAG+UPGRADE, MAP) ====================
+
+func _make_panel_style(bg: Color, border: Color, bw: int = 2, radius: int = 8) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(bw)
+	sb.set_corner_radius_all(radius)
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
+	return sb
+
+
+func _build_title_screen() -> void:
+	_title_overlay = Control.new()
+	_title_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hud.add_child(_title_overlay)
+	var vbox := VBoxContainer.new()
+	vbox.anchor_left = 0.5
+	vbox.anchor_right = 0.5
+	vbox.anchor_top = 0.06
+	vbox.offset_left = -320
+	vbox.offset_right = 320
+	_title_overlay.add_child(vbox)
+	var title := Label.new()
+	title.text = "ASHEN OATH"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 68)
+	title.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
+	title.add_theme_constant_override("shadow_offset_y", 4)
+	title.modulate = Color(0.98, 0.82, 0.36)
+	vbox.add_child(title)
+	var sub := Label.new()
+	sub.text = "THE BROKEN SUNBELL  •  CHAPTER 1"
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 15)
+	sub.modulate = Color(0.88, 0.85, 0.92)
+	vbox.add_child(sub)
+
+	var bot := VBoxContainer.new()
+	bot.anchor_left = 0.5
+	bot.anchor_right = 0.5
+	bot.anchor_top = 0.74
+	bot.offset_left = -310
+	bot.offset_right = 310
+	bot.add_theme_constant_override("separation", 12)
+	_title_overlay.add_child(bot)
+	var class_row := HBoxContainer.new()
+	class_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	class_row.add_theme_constant_override("separation", 12)
+	bot.add_child(class_row)
+	for pair in [["VANGUARD", "vanguard"], ["NIGHTSTALKER", "nightstalker"], ["VOIDWEAVER", "voidweaver"]]:
+		var cb := Button.new()
+		cb.text = pair[0]
+		cb.custom_minimum_size = Vector2(180, 42)
+		cb.add_theme_stylebox_override("normal", _make_panel_style(Color(0.07, 0.07, 0.12, 0.90), Color(0.82, 0.64, 0.28), 2, 6))
+		var arch: String = pair[1]
+		cb.pressed.connect(func() -> void:
+			_player.set_origin_class(arch)
+			audio_mgr.play("swing_1", 0.05)
+		)
+		class_row.add_child(cb)
+	var play_row := HBoxContainer.new()
+	play_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	bot.add_child(play_row)
+	var play_btn := Button.new()
+	play_btn.text = "PLAY"
+	play_btn.custom_minimum_size = Vector2(260, 54)
+	play_btn.add_theme_font_size_override("font_size", 24)
+	play_btn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.62, 0.12, 0.16, 0.96), Color(0.98, 0.78, 0.30), 2, 8))
+	play_btn.pressed.connect(func() -> void: _start_game(true))
+	play_row.add_child(play_btn)
+
+
+func _build_hud() -> void:
+	for c in _hud.get_children(): c.queue_free()
+	_hud_root = Control.new()
+	_hud_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud.add_child(_hud_root)
+
+	# Top-Left Frame
+	var tl_panel := PanelContainer.new()
+	tl_panel.position = Vector2(16, 14)
+	tl_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.05, 0.09, 0.80), Color(0.76, 0.60, 0.26, 0.9), 2, 8))
+	_hud_root.add_child(tl_panel)
+	var tl := VBoxContainer.new()
+	tl.custom_minimum_size = Vector2(226, 0)
+	tl.add_theme_constant_override("separation", 3)
+	tl_panel.add_child(tl)
+	_hp_lbl = Label.new()
+	_hp_lbl.add_theme_font_size_override("font_size", 13)
+	tl.add_child(_hp_lbl)
+	_hp_bar = ProgressBar.new()
+	_hp_bar.custom_minimum_size = Vector2(220, 14)
+	_hp_bar.show_percentage = false
+	_hp_bar.add_theme_stylebox_override("fill", _make_panel_style(Color(0.86, 0.16, 0.20), Color(1, 0.4, 0.4), 0, 4))
+	tl.add_child(_hp_bar)
+	_mana_bar = ProgressBar.new()
+	_mana_bar.custom_minimum_size = Vector2(220, 9)
+	_mana_bar.show_percentage = false
+	_mana_bar.add_theme_stylebox_override("fill", _make_panel_style(Color(0.22, 0.50, 0.98), Color(0.5, 0.78, 1), 0, 4))
+	tl.add_child(_mana_bar)
+	_xp_bar = ProgressBar.new()
+	_xp_bar.custom_minimum_size = Vector2(220, 5)
+	_xp_bar.show_percentage = false
+	_xp_bar.add_theme_stylebox_override("fill", _make_panel_style(Color(0.98, 0.80, 0.26), Color(1, 1, 1), 0, 2))
+	tl.add_child(_xp_bar)
+	_xp_lbl = Label.new()
+	_weapon_lbl = Label.new()
+	_gold_lbl = Label.new()
+	_potion_lbl = Label.new()
+	for l in [_xp_lbl, _weapon_lbl, _gold_lbl, _potion_lbl]:
+		l.add_theme_font_size_override("font_size", 12)
+		tl.add_child(l)
+
+	# Boss Bar Top-Center
+	_boss_box = VBoxContainer.new()
+	_boss_box.anchor_left = 0.5
+	_boss_box.anchor_right = 0.5
+	_boss_box.offset_left = -250
+	_boss_box.offset_right = 250
+	_boss_box.offset_top = 14
+	_boss_box.visible = false
+	_hud_root.add_child(_boss_box)
+	_boss_lbl = Label.new()
+	_boss_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_boss_lbl.add_theme_font_size_override("font_size", 18)
+	_boss_lbl.modulate = Color(1.0, 0.42, 0.36)
+	_boss_box.add_child(_boss_lbl)
+	_boss_bar = ProgressBar.new()
+	_boss_bar.custom_minimum_size = Vector2(480, 18)
+	_boss_bar.show_percentage = false
+	_boss_bar.add_theme_stylebox_override("fill", _make_panel_style(Color(0.80, 0.10, 0.16), Color(1.0, 0.42, 0.28), 1, 4))
+	_boss_box.add_child(_boss_bar)
+
+	# Top-Right Minimap + Secrets + Quest Tracker + Menus
+	var tr := VBoxContainer.new()
+	tr.anchor_left = 1.0
+	tr.anchor_right = 1.0
+	tr.offset_left = -280
+	tr.offset_right = -14
+	tr.offset_top = 14
+	_hud_root.add_child(tr)
+	_zone_lbl = Label.new()
+	_zone_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	tr.add_child(_zone_lbl)
+	_secrets_lbl = Label.new()
+	_secrets_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_secrets_lbl.modulate = Color(1.0, 0.85, 0.32)
+	tr.add_child(_secrets_lbl)
+	var mm_wrap := HBoxContainer.new()
+	mm_wrap.alignment = BoxContainer.ALIGNMENT_END
+	tr.add_child(mm_wrap)
+	_minimap = Control.new()
+	_minimap.set_script(MinimapScript)
+	_minimap.custom_minimum_size = Vector2(130, 110)
+	mm_wrap.add_child(_minimap)
+	var menu_row := HBoxContainer.new()
+	menu_row.alignment = BoxContainer.ALIGNMENT_END
+	tr.add_child(menu_row)
+	for pair in [["[C]", "skills"], ["[I]", "inventory"], ["[J]", "codex"], ["[M]", "map"]]:
+		var btn := Button.new()
+		btn.text = pair[0]
+		var target_m: String = pair[1]
+		btn.pressed.connect(func() -> void: _toggle_modal(target_m))
+		menu_row.add_child(btn)
+	_quest_lbl = Label.new()
+	_quest_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_quest_lbl.add_theme_font_size_override("font_size", 11)
+	_quest_lbl.modulate = Color(0.88, 0.90, 0.98)
+	tr.add_child(_quest_lbl)
+
+	# Bottom-Center Action Bar
+	var bc := VBoxContainer.new()
+	bc.anchor_left = 0.5
+	bc.anchor_right = 0.5
+	bc.anchor_top = 1.0
+	bc.anchor_bottom = 1.0
+	bc.offset_left = -380
+	bc.offset_right = 380
+	bc.offset_top = -124
+	bc.offset_bottom = -12
+	_hud_root.add_child(bc)
+	_prompt_lbl = Label.new()
+	_prompt_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_prompt_lbl.add_theme_font_size_override("font_size", 18)
+	_prompt_lbl.modulate = Color(1.0, 0.88, 0.28)
+	bc.add_child(_prompt_lbl)
+	var skill_row := HBoxContainer.new()
+	skill_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	skill_row.add_theme_constant_override("separation", 8)
+	bc.add_child(skill_row)
+	_skill_buttons.clear()
+	for i in range(4):
+		var sb := Button.new()
+		sb.custom_minimum_size = Vector2(156, 40)
+		sb.add_theme_stylebox_override("normal", _make_panel_style(Color(0.07, 0.07, 0.13, 0.92), Color(0.78, 0.62, 0.26), 2, 6))
+		var slot := i
+		sb.pressed.connect(func() -> void: _player.cast_active_slot(slot))
+		skill_row.add_child(sb)
+		_skill_buttons.append(sb)
+	_log_lbl = Label.new()
+	_log_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_log_lbl.text = "WASD: Move | LMB/Hold: Combo/Spin | Space: Roll | Tab: Ethereal | 1-4: Skills | E: Talk/Interact"
+	bc.add_child(_log_lbl)
+
+	# Modal Panel
+	_modal_panel = PanelContainer.new()
+	_modal_panel.anchor_left = 0.5
+	_modal_panel.anchor_right = 0.5
+	_modal_panel.anchor_top = 0.5
+	_modal_panel.anchor_bottom = 0.5
+	_modal_panel.offset_left = -330
+	_modal_panel.offset_right = 330
+	_modal_panel.offset_top = -235
+	_modal_panel.offset_bottom = 235
+	_modal_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.06, 0.11, 0.96), Color(0.86, 0.68, 0.30), 2, 10))
+	_modal_panel.visible = false
+	_hud_root.add_child(_modal_panel)
+	var mv := VBoxContainer.new()
+	_modal_panel.add_child(mv)
+	var header := HBoxContainer.new()
+	mv.add_child(header)
+	_modal_title = Label.new()
+	_modal_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_modal_title.modulate = Color(0.96, 0.82, 0.38)
+	header.add_child(_modal_title)
+	var close_btn := Button.new()
+	close_btn.text = "Close [Esc]"
+	close_btn.pressed.connect(_close_modal)
+	header.add_child(close_btn)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	mv.add_child(scroll)
+	_modal_body = VBoxContainer.new()
+	_modal_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_modal_body)
+
+
+# ==================== GAMEPLAY & WORLD INTERACTION EVENTS ====================
+
+func _teleport_to_zone(zone_id: String) -> void:
+	if not ZONE_META.has(zone_id): return
+	current_zone = zone_id
+	_player.global_position = ZONE_META[zone_id]["spawn"]
+	if _companion and _companion.visible:
+		_companion.global_position = _player.global_position + Vector3(-2.0, 0, 1.5)
+	_refresh_zone_hud()
+	var is_boss_zone: bool = (zone_id == "sanctum" and _active_boss != null and not _active_boss.is_dead)
+	audio_mgr.set_boss_music(is_boss_zone)
+	if _boss_box:
+		_boss_box.visible = is_boss_zone
+		if is_boss_zone:
+			_boss_lbl.text = "%s  —  Phase %d" % [_active_boss.enemy_name, _active_boss.boss_phase]
+			_boss_bar.max_value = _active_boss.max_hp
+			_boss_bar.value = _active_boss.current_hp
+	_on_combat_log("Entered %s" % ZONE_META[zone_id]["name"])
+
+
+func _refresh_zone_hud() -> void:
+	var meta: Dictionary = ZONE_META[current_zone]
+	_zone_lbl.text = meta["name"]
+	var total: int = int(meta["secrets_total"])
+	var found: int = save_sys.count_secrets_in_zone(current_zone)
+	_secrets_lbl.text = "★ Secrets: %d / %d" % [found, total] if total > 0 else String(meta.get("subtitle", ""))
+	if _quest_lbl:
+		_quest_lbl.text = quest_mgr.get_tracker_text()
+
+
+func _on_interacted_prop(prop: Node) -> void:
+	var itype: String = String(prop.interact_type)
+	if itype.begins_with("npc_"):
+		_open_dialogue(itype.trim_prefix("npc_"))
+		return
+	if itype.begins_with("lore_"):
+		var lid := itype.trim_prefix("lore_")
+		if quest_mgr.unlock_lore(lid):
+			audio_mgr.play("secret")
+			_player.grant_xp_and_gold(25, 0)
+			_save_progress()
+		_open_codex_entry(lid)
+		return
+	if itype.begins_with("gate_"):
+		var gid := itype.trim_prefix("gate_")
+		for g in get_tree().get_nodes_in_group("locked_gates"):
+			if g.gate_id == gid and not g.is_open:
+				var can_open := false
+				if g.required_key != "" and quest_mgr.has_key(g.required_key):
+					can_open = true
+				elif g.required_braziers > 0 and quest_mgr.brazier_lit_ids.size() >= g.required_braziers:
+					can_open = true
+				if can_open:
+					g.open_gate(false)
+					quest_mgr.mark_id_once(quest_mgr.opened_gates, gid)
+					audio_mgr.play("secret")
+					if gid == "cage_gate":
+						quest_mgr.tomas_freed = true
+						quest_mgr.complete_quest("side_rescue_tomas")
+						if _companion:
+							_companion.visible = true
+							_companion.global_position = _player.global_position + Vector3(-2, 0, 1)
+						_player.grant_xp_and_gold(140, 120)
+						_on_combat_log("Ser Tomas freed! He now fights beside you!")
+					else:
+						_on_combat_log("Unlocked %s!" % g.display_name)
+					_save_progress()
+				else:
+					audio_mgr.play("hit_resisted")
+					_on_combat_log("Locked! Needs %s" % (g.required_key.replace("_", " ").capitalize() if g.required_key != "" else ("%d Lit Braziers" % g.required_braziers)))
+		return
+
+	match itype:
+		"portal":
+			audio_mgr.play("ethereal_slash", 0.05)
+			_save_progress()
+			_teleport_to_zone(prop.target_zone)
+		"shrine":
+			_player.full_heal()
+			audio_mgr.play("potion")
+			SlashVFXScript.spawn_burst(self, _player.global_position, Color(0.32, 0.95, 0.65), 14, 3.8)
+			_on_combat_log("Healing Shrine restored HP, Mana & Potions!")
+		"secret_sword":
+			if save_sys.mark_secret_found("courtyard", "relic_sword"):
+				audio_mgr.play("secret")
+				_player.multiclass.oath_shards += 1
+				var relic: Dictionary = _player.loot.generate_loot(_player.level + 1, "relic")
+				_player.loot.add_to_bag(relic)
+				_spawn_loot_orb(prop.global_position, {"kind": "gold", "amount": 80}, Color(1.0, 0.85, 0.25), true)
+				_refresh_zone_hud()
+				_save_progress()
+				_on_combat_log("SECRET! Pulled Gildedfang: +1 Oath Shard & %s!" % relic["name"])
+		"secret_lever":
+			if save_sys.mark_secret_found("nave", "bookcase_wall"):
+				audio_mgr.play("secret")
+				if _sliding_wall:
+					create_tween().tween_property(_sliding_wall, "position:x", _sliding_wall.position.x - 4.8, 0.85)
+				_player.loot.gems.append("amethyst")
+				_player.grant_xp_and_gold(90, 0)
+				_refresh_zone_hud()
+				_save_progress()
+				_on_combat_log("SECRET! Sliding bookcase opened +Amethyst Gem & Gold Chest!")
+		"hungry_well":
+			if _player.loot.gold < 50:
+				_on_combat_log("The Hungry Well murmurs: 'Fifty shiny coins, friend...'")
+				return
+			_player.loot.gold -= 50
+			quest_mgr.well_tosses += 1
+			audio_mgr.play("coin")
+			if quest_mgr.well_tosses >= 3:
+				if save_sys.mark_secret_found("courtyard", "hungry_well"):
+					audio_mgr.play("secret")
+					var ring: Dictionary = _player.loot.generate_loot(_player.level + 1, "relic")
+					_player.loot.add_to_bag(ring)
+					_on_combat_log("SECRET! The Well burps up a Relic: %s!" % ring["name"])
+					_refresh_zone_hud()
+			else:
+				_on_combat_log("Splash! (%d/3 coins tossed into the Hungry Well)" % quest_mgr.well_tosses)
+			_save_progress()
+
+
+func _on_brazier_lit(bid: String, pos: Vector3) -> void:
+	var count: int = quest_mgr.light_brazier(bid)
+	audio_mgr.play("secret")
+	SlashVFXScript.spawn_burst(self, pos, Color(1.0, 0.65, 0.18), 14, 4.0)
+	_on_combat_log("Seal Brazier lit! (%d / 2)" % count)
+	_save_progress()
+
+
+func _on_chest_opened(cid: String, pos: Vector3, is_gold: bool) -> void:
+	if not quest_mgr.mark_id_once(quest_mgr.opened_chests, cid):
+		return
+	audio_mgr.play("secret" if is_gold else "coin")
+	_spawn_loot_orb(pos, {"kind": "gold", "amount": 120 if is_gold else 55}, Color(1.0, 0.85, 0.25), true)
+	var item: Dictionary = _player.loot.generate_loot(_player.level + (1 if is_gold else 0), "relic" if is_gold else "rare")
+	var rcol: Color = LootSystemScript.RARITY_COLORS.get(item["rarity"], Color.WHITE)
+	_spawn_loot_orb(pos + Vector3(0.6, 0, 0.5), {"kind": "item", "item": item}, rcol, true)
+	_on_combat_log("Opened %s Chest!" % ("Golden" if is_gold else "Crypt"))
+	_save_progress()
+
+
+func _on_wall_shattered(wid: String, pos: Vector3) -> void:
+	if quest_mgr.mark_id_once(quest_mgr.broken_walls, wid):
+		audio_mgr.play("takedown")
+		save_sys.mark_secret_found(current_zone, wid)
+		_refresh_zone_hud()
+		_on_combat_log("SECRET WALL SHATTERED! Hidden treasure revealed!")
+		_save_progress()
+
+
+func _on_cask_exploded(pos: Vector3, radius: float, dmg: int) -> void:
+	audio_mgr.play("takedown")
+	_on_impact_feel(0.55, 0.04, 0.08)
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if not e.is_dead and pos.distance_to(e.global_position) <= radius:
+			e.apply_damage(dmg, 42.0, pos, false)
+	for other in get_tree().get_nodes_in_group("explosive_casks"):
+		if is_instance_valid(other) and not other.is_broken and pos.distance_to(other.global_position) <= radius:
+			other.smash()
+
+
+func _on_breakable_smashed(pos: Vector3, is_urn: bool) -> void:
+	audio_mgr.play("crate")
+	_spawn_loot_orb(pos, {"kind": "gold", "amount": randi_range(6, 18)}, Color(1.0, 0.84, 0.22), false)
+	if is_urn and randf() < 0.45:
+		_spawn_loot_orb(pos + Vector3(0.4, 0, 0.3), {"kind": "heal", "amount": 22}, Color(0.32, 0.96, 0.52), false)
+
+
+func _spawn_loot_orb(pos: Vector3, payload: Dictionary, col: Color, pillar: bool) -> void:
+	var orb := Node3D.new()
+	orb.set_script(LootDropScript)
+	orb.position = pos
+	orb.setup(payload, _player, col, pillar)
+	orb.collected.connect(_on_loot_collected)
+	add_child(orb)
+
+
+func _on_loot_collected(payload: Dictionary) -> void:
+	var kind: String = String(payload.get("kind", ""))
+	if kind == "gold":
+		var amt: int = int(payload.get("amount", 10))
+		_player.loot.gold += amt
+		audio_mgr.play("coin")
+		_spawn_floating_text(_player.global_position + Vector3(0, 1.8, 0), "+%dg" % amt, Color(1.0, 0.85, 0.25), false)
+	elif kind == "heal":
+		var amt: int = int(payload.get("amount", 20))
+		_player.current_hp = mini(_player.max_hp, _player.current_hp + amt)
+		audio_mgr.play("potion")
+		_spawn_floating_text(_player.global_position + Vector3(0, 1.8, 0), "+%d HP" % amt, Color(0.35, 0.96, 0.52), false)
+	elif kind == "item":
+		var item: Dictionary = payload["item"]
+		if _player.loot.add_to_bag(item):
+			audio_mgr.play("coin")
+			_on_combat_log("Looted [%s] %s!" % [item["rarity"].to_upper(), item["name"]])
+
+
+func _on_enemy_hp_changed(enemy_node: Node3D, cur_hp: int, m_hp: int) -> void:
+	save_sys.record_enemy_hp(enemy_node.enemy_uid, cur_hp)
+	if enemy_node.is_boss and _boss_bar:
+		_boss_bar.max_value = m_hp
+		_boss_bar.value = cur_hp
+		_boss_lbl.text = "%s  —  Phase %d" % [enemy_node.enemy_name, enemy_node.boss_phase]
+
+
+func _on_boss_summon(pos: Vector3, rig_k: String) -> void:
+	var w := CharacterBody3D.new()
+	w.set_script(EnemyAIScript)
+	w.enemy_uid = "boss_summon_%d" % Time.get_ticks_msec()
+	w.enemy_name = "Warden's Shade"
+	w.rig_kind = rig_k
+	w.zone_id = "sanctum"
+	w.max_hp = 95
+	w.max_stagger = 40.0
+	w.is_spectral = true
+	w.attack_damage = 14
+	w.xp_reward = 30
+	w.gold_reward = 15
+	w.position = pos
+	w.add_to_group("enemies")
+	var col := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.5
+	cap.height = 1.1
+	col.shape = cap
+	w.add_child(col)
+	add_child(w)
+	_wire_enemy(w)
+	_on_combat_log("The Warden summons spectral Shades! Press [Tab] for Ethereal!")
+
+
+func _on_enemy_died(enemy_node: Node3D, was_takedown: bool) -> void:
+	save_sys.record_enemy_hp(enemy_node.enemy_uid, 0)
+	_player.potion_charges = minf(float(_player.max_potions), _player.potion_charges + (0.25 if was_takedown else 0.10))
+	_player.grant_xp_and_gold(enemy_node.xp_reward, 0)
+	_spawn_loot_orb(enemy_node.global_position, {"kind": "gold", "amount": enemy_node.gold_reward}, Color(1.0, 0.85, 0.24), false)
+
+	if enemy_node.drops_key == "chapel_key":
+		quest_mgr.add_key("chapel_key")
+		quest_mgr.add_key("cage_key")
+		audio_mgr.play("secret")
+		_on_combat_log("KEY DROPPED: Iron Chapel Key & Ser Tomas's Cage Key!")
+
+	if enemy_node.is_boss or enemy_node.is_miniboss or randf() < 0.50:
+		var rarity := "epic" if enemy_node.is_boss else ("rare" if enemy_node.is_miniboss else "")
+		var item: Dictionary = _player.loot.generate_loot(_player.level, rarity)
+		var rcol: Color = LootSystemScript.RARITY_COLORS.get(item["rarity"], Color.WHITE)
+		_spawn_loot_orb(enemy_node.global_position + Vector3(0.5, 0, -0.4), {"kind": "item", "item": item}, rcol, true)
+
+	if enemy_node.is_boss:
+		_boss_box.visible = false
+		quest_mgr.boss_ch1_slain = true
+		quest_mgr.sunbell_shards = maxi(1, quest_mgr.sunbell_shards)
+		quest_mgr.complete_quest("main_ch1_clapper")
+		quest_mgr.unlock_lore("lore_06_ch1_victory")
+		if _player.hero_rig: _player.hero_rig.play_action("cheer", 2.0)
+		audio_mgr.set_boss_music(false)
+		audio_mgr.play("levelup")
+		_open_codex_entry("lore_06_ch1_victory")
+	_save_progress()
+
+
+func _on_boss_phase_changed(boss_name: String, phase: int) -> void:
+	audio_mgr.play("takedown")
+	_on_impact_feel(0.65, 0.06, 0.12)
+	_on_combat_log("%s enters PHASE %d!" % [boss_name, phase])
+	if _boss_lbl:
+		_boss_lbl.text = "%s  —  Phase %d" % [boss_name, phase]
+
+
+func _on_player_died() -> void:
+	quest_mgr.record_death("The Dark")
+	_save_progress()
+	_player.full_heal()
+	_teleport_to_zone("sanctuary")
+	_on_combat_log("Returned to Village Ember — enemies KEEP the scars you carved!")
+
+
+func _on_hud_updated(state: Dictionary) -> void:
+	_hp_bar.max_value = state["max_hp"]
+	_hp_bar.value = state["hp"]
+	_hp_lbl.text = "HP  %d / %d" % [state["hp"], state["max_hp"]]
+	_mana_bar.max_value = state["max_mana"]
+	_mana_bar.value = state["mana"]
+	_xp_bar.max_value = state["xp_needed"]
+	_xp_bar.value = state["xp"]
+	_xp_lbl.text = "Lv.%d %s  •  SP %d  •  Shards %d" % [state["level"], _player.origin_class.capitalize(), _player.multiclass.skill_points, _player.multiclass.oath_shards]
+	_weapon_lbl.text = "[Tab] %s [%s]" % [state["weapon_name"], state["weapon_type"].to_upper()]
+	_gold_lbl.text = "Gold: %d  Keys: %d" % [state["gold"], quest_mgr.keys.size()]
+	_potion_lbl.text = "[Q] Potions: %.2f / %d" % [state["potions"], state["max_potions"]]
+	_prompt_lbl.text = state["prompt"]
+	var bar: Array = state["active_bar"]
+	var cds: Dictionary = state["cooldowns"]
+	for i in range(4):
+		var sid: String = bar[i] if i < bar.size() else ""
+		if sid == "":
+			_skill_buttons[i].text = "[%d] —" % (i + 1)
+			_skill_buttons[i].disabled = true
+		else:
+			var def: Dictionary = _player.multiclass.get_skill_def(sid)
+			var rem: float = float(cds.get(sid, 0.0))
+			_skill_buttons[i].text = "[%d] %s%s" % [i + 1, def.get("name", sid), (" (%.1fs)" % rem) if rem > 0.0 else ""]
+			_skill_buttons[i].disabled = rem > 0.0
+
+
+func _on_combat_log(msg: String) -> void:
+	if _log_lbl: _log_lbl.text = msg
+
+
+func _spawn_floating_text(world_pos: Vector3, text_val: String, color_val: Color, is_big: bool) -> void:
+	var ft := Label3D.new()
+	ft.set_script(FloatingTextScript)
+	ft.setup(text_val, color_val, is_big)
+	add_child(ft)
+	ft.global_position = world_pos
+
+
+func _open_dialogue(npc_id: String) -> void:
+	var ctx := {
+		"deaths": quest_mgr.death_count,
+		"last_killer": quest_mgr.last_killer,
+		"boss_slain": quest_mgr.boss_ch1_slain,
+		"tomas_freed": quest_mgr.tomas_freed,
+		"ch1_secrets": save_sys.count_secrets_in_zone("courtyard") + save_sys.count_secrets_in_zone("nave"),
+	}
+	_dialogue_data = StoryDataScript.get_npc_dialogue(npc_id, ctx)
+	_modal_open = "dialogue"
+	_player.input_blocked = true
+	_modal_panel.visible = true
+	_rebuild_modal()
+
+
+func _open_codex_entry(lore_id: String) -> void:
+	var entry: Dictionary = StoryDataScript.LORE_ENTRIES.get(lore_id, {"title": "Note", "body": "..."})
+	_dialogue_data = {"name": entry["title"], "mood": "Codex Lore", "text": entry["body"], "options": [{"label": "Close", "action": "close"}]}
+	_modal_open = "dialogue"
+	_player.input_blocked = true
+	_modal_panel.visible = true
+	_rebuild_modal()
+
+
+func _toggle_modal(which: String) -> void:
+	if _modal_open == which:
+		_close_modal()
+		return
+	_modal_open = which
+	_player.input_blocked = true
+	_modal_panel.visible = true
+	_rebuild_modal()
+
+
+func _close_modal() -> void:
+	_modal_open = ""
+	_player.input_blocked = false
+	if _modal_panel: _modal_panel.visible = false
+
+
+func _rebuild_modal() -> void:
+	for c in _modal_body.get_children(): c.queue_free()
+	match _modal_open:
+		"dialogue":
+			_modal_title.text = "%s  —  %s" % [_dialogue_data.get("name", ""), _dialogue_data.get("mood", "")]
+			var body := Label.new()
+			body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			body.text = "\n\"%s\"\n" % String(_dialogue_data.get("text", ""))
+			_modal_body.add_child(body)
+			for opt in _dialogue_data.get("options", []):
+				var b := Button.new()
+				b.text = opt["label"]
+				var act: String = String(opt.get("action", "close"))
+				var reply_txt: String = String(opt.get("reply", ""))
+				b.pressed.connect(func() -> void:
+					if act == "close": _close_modal()
+					elif act == "open_inventory": _toggle_modal("inventory")
+					elif act == "open_skills": _toggle_modal("skills")
+					elif act == "open_map": _toggle_modal("map")
+					elif act == "open_codex": _toggle_modal("codex")
+					elif act == "toggle_companion":
+						quest_mgr.companion_enabled = not quest_mgr.companion_enabled
+						if _companion: _companion.visible = quest_mgr.tomas_freed and quest_mgr.companion_enabled
+						_close_modal()
+					elif act == "reply":
+						_dialogue_data["text"] = reply_txt
+						_rebuild_modal()
+				)
+				_modal_body.add_child(b)
+		"codex":
+			_modal_title.text = "Story Codex & Lore  (%d / %d)" % [quest_mgr.codex_unlocked.size(), StoryDataScript.LORE_ENTRIES.size()]
+			for lid in StoryDataScript.LORE_ENTRIES.keys():
+				var entry: Dictionary = StoryDataScript.LORE_ENTRIES[lid]
+				if quest_mgr.codex_unlocked.has(lid):
+					var lbl := Label.new()
+					lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+					lbl.text = "\n[%s]\n%s" % [entry["title"], entry["body"]]
+					_modal_body.add_child(lbl)
+				else:
+					var locked := Label.new()
+					locked.text = "\n[Undiscovered Note]"
+					locked.modulate = Color(0.5, 0.5, 0.55)
+					_modal_body.add_child(locked)
+		"skills":
+			_modal_title.text = "Multi-Class Skill Trees  (SP: %d | Oath Shards: %d)" % [_player.multiclass.skill_points, _player.multiclass.oath_shards]
+			var rbtn := Button.new()
+			rbtn.text = "Free Respec All Points"
+			rbtn.pressed.connect(func() -> void:
+				_player.multiclass.respec()
+				_player.recompute_stats(false)
+				_save_progress()
+				_rebuild_modal()
+			)
+			_modal_body.add_child(rbtn)
+			for tree_id in MultiClassScript.TREES.keys():
+				var t: Dictionary = MultiClassScript.TREES[tree_id]
+				var unlocked: bool = _player.multiclass.is_tree_unlocked(tree_id)
+				var hdr := Label.new()
+				hdr.text = "\n=== %s (%s) %s ===" % [t["name"], t["role"], "" if unlocked else "[LOCKED]"]
+				_modal_body.add_child(hdr)
+				if not unlocked:
+					var ubtn := Button.new()
+					ubtn.text = "Unlock %s (1 Oath Shard)" % t["name"]
+					ubtn.disabled = _player.multiclass.oath_shards < 1
+					ubtn.pressed.connect(func() -> void:
+						_player.multiclass.unlock_tree(tree_id)
+						audio_mgr.play("levelup")
+						_save_progress()
+						_rebuild_modal()
+					)
+					_modal_body.add_child(ubtn)
+				for skill in t["skills"]:
+					var sid: String = skill["id"]
+					var rank: int = int(_player.multiclass.invested_ranks.get(sid, 0))
+					var btn := Button.new()
+					btn.text = "%s (Rank %d) — %s" % [skill["name"], rank, skill["desc"]]
+					btn.disabled = (not unlocked) or (_player.multiclass.skill_points < 1)
+					btn.pressed.connect(func() -> void:
+						_player.multiclass.invest_skill(sid)
+						_player.recompute_stats(false)
+						audio_mgr.play("coin")
+						_save_progress()
+						_rebuild_modal()
+					)
+					_modal_body.add_child(btn)
+		"inventory":
+			_modal_title.text = "Forge, Gems & 100% Resale  (Gold: %d | Bag: %d/%d)" % [_player.loot.gold, _player.loot.inventory.size(), _player.loot.max_bag_slots]
+			var gem_lbl := Label.new()
+			gem_lbl.text = "Loose Gems: %s" % (", ".join(_player.loot.gems) if not _player.loot.gems.is_empty() else "None")
+			_modal_body.add_child(gem_lbl)
+			for slot in _player.loot.equipped_armor.keys():
+				var it: Dictionary = _player.loot.equipped_armor[slot]
+				var upg := int(it.get("upgrade_lvl", 0))
+				var row := HBoxContainer.new()
+				var elbl := Label.new()
+				elbl.text = "[%s] %s +%d" % [slot.to_upper(), it["name"], upg]
+				elbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				row.add_child(elbl)
+				if upg < 5:
+					var ubtn := Button.new()
+					var ucost := 50 * (upg + 1)
+					ubtn.text = "+1 (%dg)" % ucost
+					ubtn.disabled = _player.loot.gold < ucost
+					var uid: int = int(it["uid"])
+					ubtn.pressed.connect(func() -> void:
+						_player.loot.upgrade_item(uid)
+						_player.recompute_stats(false)
+						audio_mgr.play("levelup")
+						_save_progress()
+						_rebuild_modal()
+					)
+					row.add_child(ubtn)
+				if not _player.loot.gems.is_empty() and it["sockets"].has(""):
+					var gbtn := Button.new()
+					gbtn.text = "Socket"
+					var iuid: int = int(it["uid"])
+					var gname: String = _player.loot.gems[0]
+					gbtn.pressed.connect(func() -> void:
+						_player.loot.socket_gem_in_item(iuid, gname)
+						_player.recompute_stats(false)
+						audio_mgr.play("coin")
+						_save_progress()
+						_rebuild_modal()
+					)
+					row.add_child(gbtn)
+				_modal_body.add_child(row)
+			var sep := Label.new()
+			sep.text = "\n--- Bag Items (100% Resale & Affixes) ---"
+			_modal_body.add_child(sep)
+			for it in _player.loot.inventory.duplicate():
+				var row := HBoxContainer.new()
+				var delta_d: Dictionary = _player.loot.get_stat_delta_vs_equipped(it)
+				var afx: String = String(it.get("affix", ""))
+				var afx_txt := (" [%s]" % LootSystemScript.AFFIX_DEFS[afx]["name"]) if afx != "" and LootSystemScript.AFFIX_DEFS.has(afx) else ""
+				var lbl := Label.new()
+				lbl.text = "%s%s (M:%+.0f HP:%+.0f) %dg" % [it["name"], afx_txt, delta_d["might"], delta_d["hp"], it["gold_value"]]
+				lbl.modulate = LootSystemScript.RARITY_COLORS.get(it["rarity"], Color.WHITE)
+				lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				row.add_child(lbl)
+				if it["slot"] != "weapon":
+					var ebtn := Button.new()
+					ebtn.text = "Equip"
+					var uid: int = int(it["uid"])
+					ebtn.pressed.connect(func() -> void:
+						_player.loot.equip_armor_from_bag(uid)
+						_player.recompute_stats(false)
+						_save_progress()
+						_rebuild_modal()
+					)
+					row.add_child(ebtn)
+				var sbtn := Button.new()
+				sbtn.text = "Sell"
+				var suid: int = int(it["uid"])
+				sbtn.pressed.connect(func() -> void:
+					_player.loot.sell_item_full_value(suid)
+					audio_mgr.play("coin")
+					_save_progress()
+					_rebuild_modal()
+				)
+				row.add_child(sbtn)
+				_modal_body.add_child(row)
+		"map":
+			_modal_title.text = "World Map & Fast Travel (Sunbell Shards: %d/5)" % quest_mgr.sunbell_shards
+			for zid in ZONE_META.keys():
+				var m: Dictionary = ZONE_META[zid]
+				var btn := Button.new()
+				var sc_txt := (" (%d/%d Secrets)" % [save_sys.count_secrets_in_zone(zid), m["secrets_total"]]) if m["secrets_total"] > 0 else ""
+				btn.text = "Travel -> %s%s" % [m["name"], sc_txt]
+				btn.pressed.connect(func() -> void:
+					_close_modal()
+					_teleport_to_zone(zid)
+				)
+				_modal_body.add_child(btn)
+			var rst := Button.new()
+			rst.text = "Oathbound Reset (Respawn All Enemies & Boss)"
+			rst.pressed.connect(func() -> void:
+				save_sys.reset_all_enemies()
+				for e in get_tree().get_nodes_in_group("enemies"): e.respawn_full()
+				_save_progress()
+				_close_modal()
+			)
+			_modal_body.add_child(rst)
+
+
+func _save_progress() -> void:
+	var payload: Dictionary = _player.to_save_dict()
+	payload["quests"] = quest_mgr.to_dict()
+	save_sys.save_state(payload)
+
+
+func _run_capture_sequence() -> void:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://.agent/shots"))
+	await get_tree().create_timer(1.0).timeout
+	_save_shot("res://.agent/shots/p4_01_village.png")
+	_start_game(true)
+	await get_tree().create_timer(0.6).timeout
+	_open_dialogue("bram")
+	await get_tree().create_timer(0.5).timeout
+	_save_shot("res://.agent/shots/p4_02_dialogue.png")
+	_close_modal()
+	_teleport_to_zone("courtyard")
+	_player.global_position = Vector3(140, 1.0, 4.0)
+	await get_tree().create_timer(0.8).timeout
+	_save_shot("res://.agent/shots/p4_03_graveyard_big.png")
+	_teleport_to_zone("nave")
+	_player.global_position = Vector3(280, 1.0, 2.0)
+	await get_tree().create_timer(0.8).timeout
+	_save_shot("res://.agent/shots/p4_04_crypt_big.png")
+	_teleport_to_zone("sanctum")
+	_player.global_position = Vector3(440, 1.0, 6.0)
+	await get_tree().create_timer(0.8).timeout
+	_save_shot("res://.agent/shots/p4_05_sanctum_big.png")
+	get_tree().quit(0)
+
+
+func _save_shot(path: String) -> void:
+	var img := get_viewport().get_texture().get_image()
+	if img:
+		img.save_png(ProjectSettings.globalize_path(path))
+		print("Saved screenshot: %s" % path)

@@ -1,0 +1,186 @@
+extends SceneTree
+
+## Zero-dependency headless unit test suite for Ashen-Oath core systems.
+## Run: godot_console.exe --headless --path . -s res://tests/run_tests.gd
+
+const DamagePipelineScript := preload("res://scripts/combat/damage_pipeline.gd")
+const StatsComponentScript := preload("res://scripts/character/stats_component.gd")
+const MultiClassScript := preload("res://scripts/character/multi_class_manager.gd")
+const LootSystemScript := preload("res://scripts/loot/loot_system.gd")
+const SaveSystemScript := preload("res://scripts/core/save_system.gd")
+const QuestManagerScript := preload("res://scripts/narrative/quest_manager.gd")
+const StoryDataScript := preload("res://scripts/narrative/story_data.gd")
+
+var _passed: int = 0
+var _failed: int = 0
+
+
+func _init() -> void:
+	print("== Ashen-Oath Headless Unit Tests ==")
+	_test_physical_damage_and_armor()
+	_test_ethereal_vs_spectral_wraith()
+	_test_psychic_bypasses_armor()
+	_test_crit_and_life_drain()
+	_test_xp_curve()
+	_test_stats_component_order_and_removal()
+	_test_multiclass_unlock_invest_and_respec()
+	_test_loot_gems_and_full_resale()
+	_test_save_secrets_and_enemy_persistence()
+	_test_quests_lore_and_reactive_dialogue()
+	_test_loot_upgrades_and_affixes()
+
+	print("Results: %d passed, %d failed" % [_passed, _failed])
+	quit(1 if _failed > 0 else 0)
+
+
+func _assert_eq(actual, expected, label: String) -> void:
+	if actual == expected:
+		_passed += 1
+		print("  [PASS] %s" % label)
+	else:
+		_failed += 1
+		printerr("  [FAIL] %s: expected %s, got %s" % [label, str(expected), str(actual)])
+
+
+func _assert_approx(actual: float, expected: float, eps: float, label: String) -> void:
+	if absf(actual - expected) <= eps:
+		_passed += 1
+		print("  [PASS] %s" % label)
+	else:
+		_failed += 1
+		printerr("  [FAIL] %s: expected %.4f, got %.4f" % [label, expected, actual])
+
+
+func _test_physical_damage_and_armor() -> void:
+	var hit: Dictionary = DamagePipelineScript.calculate_hit(
+		50.0, 0.0, 1.0, 0.0, false, 0.0, "physical", 100.0
+	)
+	_assert_eq(hit["final_damage"], 25, "Physical 50 vs 100 armor mitigates to 25")
+	_assert_eq(hit["is_resisted"], false, "Standard physical hit is not flagged resisted")
+
+
+func _test_ethereal_vs_spectral_wraith() -> void:
+	var phys_hit: Dictionary = DamagePipelineScript.calculate_hit(
+		50.0, 0.0, 1.0, 0.0, false, 0.0, "physical", 0.0, {}, true
+	)
+	var eth_hit: Dictionary = DamagePipelineScript.calculate_hit(
+		50.0, 0.0, 1.0, 0.0, false, 0.0, "ethereal", 0.0, {}, true
+	)
+	_assert_eq(phys_hit["final_damage"], 10, "Physical vs spectral Wraith reduced to 0.20x (10)")
+	_assert_eq(phys_hit["is_resisted"], true, "Physical vs spectral Wraith flagged resisted")
+	_assert_eq(eth_hit["final_damage"], 63, "Ethereal vs spectral Wraith boosted to 1.25x (63)")
+	_assert_eq(eth_hit["is_effective"], true, "Ethereal vs spectral Wraith flagged effective")
+
+
+func _test_psychic_bypasses_armor() -> void:
+	var hit: Dictionary = DamagePipelineScript.calculate_hit(
+		40.0, 0.0, 1.0, 0.0, false, 0.0, "psychic", 500.0, {}, true
+	)
+	_assert_eq(hit["final_damage"], 40, "Psychic damage bypasses armor even on spectral target")
+
+
+func _test_crit_and_life_drain() -> void:
+	var hit: Dictionary = DamagePipelineScript.calculate_hit(
+		100.0, 0.0, 1.0, 0.0, true, 0.5, "physical", 0.0, {}, false, 10.0
+	)
+	_assert_eq(hit["final_damage"], 200, "Crit with +0.5 bonus deals 2.0x damage")
+	_assert_approx(hit["heal_on_hit"], 20.0, 0.001, "10% life drain heals 20 HP on 200 dmg hit")
+
+
+func _test_xp_curve() -> void:
+	_assert_eq(DamagePipelineScript.xp_to_next_level(1), 100, "L1->L2 requires 100 XP")
+	_assert_eq(DamagePipelineScript.xp_to_next_level(10), 5623, "L10->L11 requires ~5623 XP")
+
+
+func _test_stats_component_order_and_removal() -> void:
+	var stats = StatsComponentScript.new()
+	stats.set_base("might", 10.0)
+	stats.add_modifier("ring_1", "might", "flat", 5.0)
+	stats.add_modifier("passive_1", "might", "add_pct", 0.20)
+	stats.add_modifier("buff_1", "might", "mult", 1.5)
+	_assert_approx(stats.get_stat("might"), 27.0, 0.001, "Stats order: (10+5)*1.2*1.5 = 27.0")
+	stats.remove_source("buff_1")
+	_assert_approx(stats.get_stat("might"), 18.0, 0.001, "Removing buff_1 recomputes to 18.0")
+
+
+func _test_multiclass_unlock_invest_and_respec() -> void:
+	var mc = MultiClassScript.new()
+	_assert_eq(mc.unlock_tree("voidweaver"), true, "Unlock secondary Voidweaver tree with 1 Oath Shard")
+	_assert_eq(mc.invest_skill("rift_pulse"), true, "Invest cross-class skill Rift Pulse")
+	_assert_eq(mc.active_bar.has("rift_pulse"), true, "Rift Pulse auto-equipped to active bar")
+	var refunded: int = mc.respec()
+	_assert_eq(refunded, 3, "Respec refunds all 3 invested points")
+	_assert_eq(mc.active_bar[0], "", "Respec clears active bar")
+
+
+func _test_loot_gems_and_full_resale() -> void:
+	var loot = LootSystemScript.new()
+	var item: Dictionary = loot.make_item("Test Ring", "ring", "epic", "physical", 10, 20, 2, 0, 150)
+	loot.add_to_bag(item)
+	_assert_eq(loot.socket_gem_in_item(item["uid"], "ruby"), true, "Socket Ruby into Epic Ring")
+	_assert_eq(loot.gems.has("ruby"), false, "Ruby removed from loose gems when socketed")
+	var extracted: int = loot.extract_gems_free(item["uid"])
+	_assert_eq(extracted, 1, "Extract socketed gem for free")
+	_assert_eq(loot.gems.has("ruby"), true, "Extracted Ruby returned to loose gems")
+	var start_gold: int = loot.gold
+	var sold: int = loot.sell_item_full_value(item["uid"])
+	_assert_eq(sold, 150, "Full-value resale returns exact 150g")
+	_assert_eq(loot.gold, start_gold + 150, "Gold updated by exact resale value")
+
+
+func _test_save_secrets_and_enemy_persistence() -> void:
+	var save = SaveSystemScript.new()
+	_assert_eq(save.mark_secret_found("courtyard", "relic_sword"), true, "First secret claim succeeds")
+	_assert_eq(save.mark_secret_found("courtyard", "relic_sword"), false, "Second secret claim blocked (idempotent)")
+	_assert_eq(save.count_secrets_in_zone("courtyard"), 1, "Secret count in courtyard is 1")
+	save.record_enemy_hp("ch1_boss_warden", 210)
+	_assert_eq(save.get_enemy_hp("ch1_boss_warden", 480), 210, "Enemy HP persistence remembers 210/480")
+
+	var test_path := "user://test_ashen_oath_save.json"
+	_assert_eq(save.save_state({"level": 5}, test_path), true, "Save JSON writes cleanly")
+	var save2 = SaveSystemScript.new()
+	var loaded: Dictionary = save2.load_state(test_path)
+	_assert_eq(int(loaded.get("level", 0)), 5, "Loaded save restores level 5")
+	_assert_eq(save2.get_enemy_hp("ch1_boss_warden", 480), 210, "Loaded save restores persisted boss HP 210")
+	if FileAccess.file_exists(test_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(test_path))
+	if FileAccess.file_exists(test_path + ".bak"):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(test_path + ".bak"))
+
+
+func _test_quests_lore_and_reactive_dialogue() -> void:
+	var qm = QuestManagerScript.new()
+	_assert_eq(qm.add_key("chapel_key"), true, "Add Chapel Key succeeds")
+	_assert_eq(qm.add_key("chapel_key"), false, "Duplicate Chapel Key ignored")
+	_assert_eq(qm.unlock_lore("lore_01_dimming"), true, "Unlock Lore entry succeeds")
+	_assert_eq(qm.unlock_lore("lore_01_dimming"), false, "Duplicate Lore entry ignored")
+	_assert_eq(qm.light_brazier("west"), 1, "First brazier lights (1/2)")
+	_assert_eq(qm.light_brazier("east"), 2, "Second brazier lights (2/2)")
+	qm.record_death("The Crypt Warden")
+	_assert_eq(qm.death_count, 1, "Death count incremented")
+
+	var bram_death: Dictionary = StoryDataScript.get_npc_dialogue("bram", {"deaths": 1, "last_killer": "The Crypt Warden"})
+	_assert_eq(String(bram_death["text"]).contains("The Crypt Warden"), true, "Bram reacts directly to last killer")
+	var bram_win: Dictionary = StoryDataScript.get_npc_dialogue("bram", {"boss_slain": true})
+	_assert_eq(String(bram_win["text"]).contains("Crypt Warden"), true, "Bram reacts to boss victory")
+
+	var raw := qm.to_dict()
+	var qm2 = QuestManagerScript.new()
+	qm2.from_dict(raw)
+	_assert_eq(qm2.has_key("chapel_key"), true, "QuestManager round-trips keys")
+	_assert_eq(qm2.brazier_lit_ids.size(), 2, "QuestManager round-trips lit braziers")
+
+
+func _test_loot_upgrades_and_affixes() -> void:
+	var loot = LootSystemScript.new()
+	loot.gold = 300
+	var item: Dictionary = loot.make_item("Test Mail", "chest", "rare", "physical", 5, 30, 1, 0, 100)
+	item["upgrade_lvl"] = 0
+	item["affix"] = "executioner"
+	loot.add_to_bag(item)
+	_assert_eq(loot.upgrade_item(item["uid"]), true, "Upgrade chest +0 -> +1 for 50g")
+	_assert_eq(int(item["upgrade_lvl"]), 1, "Upgrade level is 1")
+	_assert_eq(int(item["gold_value"]), 150, "Resale value preserves 100% including upgrade cost")
+	_assert_eq(loot.gold, 250, "Gold deducted accurately by 50g")
+	loot.equip_armor_from_bag(item["uid"])
+	_assert_eq(loot.has_affix("executioner"), true, "Equipped gear activates Executioner affix")
