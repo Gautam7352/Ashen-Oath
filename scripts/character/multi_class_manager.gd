@@ -126,8 +126,8 @@ const TREES: Dictionary = {
 				"id": "psychic_echo",
 				"name": "Psychic Echo",
 				"type": "passive",
-				"stat": "might",
-				"op": "add_pct",
+				"stat": "damage_pct",
+				"op": "flat",
 				"value_per_rank": 0.12,
 				"max_rank": 3,
 				"desc": "+12% Damage Power per rank."
@@ -271,8 +271,8 @@ const TREES: Dictionary = {
 				"id": "momentum",
 				"name": "Momentum",
 				"type": "passive",
-				"stat": "might",
-				"op": "add_pct",
+				"stat": "damage_pct",
+				"op": "flat",
 				"value_per_rank": 0.08,
 				"max_rank": 3,
 				"desc": "+8% Damage Power per rank."
@@ -367,8 +367,8 @@ const TREES: Dictionary = {
 				"id": "elemental_resonance",
 				"name": "Elemental Resonance",
 				"type": "passive",
-				"stat": "might",
-				"op": "add_pct",
+				"stat": "damage_pct",
+				"op": "flat",
 				"value_per_rank": 0.12,
 				"max_rank": 3,
 				"desc": "+12% Elemental & Spell Power per rank."

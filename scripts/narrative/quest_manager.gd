@@ -32,7 +32,9 @@ var mirrors_aligned: int = 0
 var ending_choice: String = "" # "", "reforge", "shatter"
 var ng_plus_level: int = 0
 var heirloom_bonus_dmg: float = 0.0
+var shatter_bonus_dmg: float = 0.0
 var retired_heroes: Array[Dictionary] = []
+var minimap_fog: Dictionary = {} # zone_id -> Array[int] (16 rows x 16-bit mask)
 
 
 func add_key(key_id: String) -> bool:
@@ -166,7 +168,9 @@ func to_dict() -> Dictionary:
 		"ending_choice": ending_choice,
 		"ng_plus_level": ng_plus_level,
 		"heirloom_bonus_dmg": heirloom_bonus_dmg,
+		"shatter_bonus_dmg": shatter_bonus_dmg,
 		"retired_heroes": retired_heroes.duplicate(true),
+		"minimap_fog": minimap_fog.duplicate(true),
 	}
 
 
@@ -206,13 +210,55 @@ func from_dict(d: Dictionary) -> void:
 	boss_ch3_slain = bool(d.get("boss_ch3_slain", false))
 	boss_ch4_slain = bool(d.get("boss_ch4_slain", false))
 	boss_ch5_slain = bool(d.get("boss_ch5_slain", false))
+	# Ensure existing saves with defeated bosses automatically have subsequent chapters unlocked.
+	if boss_ch1_slain and not visited_zones.has("swamp"): visited_zones.append("swamp")
+	if boss_ch2_slain and not visited_zones.has("cove"): visited_zones.append("cove")
+	if boss_ch3_slain and not visited_zones.has("lab"): visited_zones.append("lab")
+	if boss_ch4_slain:
+		if not visited_zones.has("wastes"): visited_zones.append("wastes")
+		if not visited_zones.has("choir_core"): visited_zones.append("choir_core")
 	mirrors_aligned = int(d.get("mirrors_aligned", 0))
 	ending_choice = String(d.get("ending_choice", ""))
 	ng_plus_level = int(d.get("ng_plus_level", 0))
 	heirloom_bonus_dmg = float(d.get("heirloom_bonus_dmg", 0.0))
+	shatter_bonus_dmg = float(d.get("shatter_bonus_dmg", 0.0))
 	retired_heroes.clear()
 	for rh in d.get("retired_heroes", []): retired_heroes.append(rh.duplicate(true))
+	minimap_fog.clear()
+	var saved_fog: Variant = d.get("minimap_fog", {})
+	if saved_fog is Dictionary:
+		for zid in saved_fog.keys():
+			var row_arr: Array[int] = []
+			for rv in saved_fog[zid]:
+				row_arr.append(int(rv))
+			minimap_fog[String(zid)] = row_arr
 	state_changed.emit()
+
+
+func unlock_next_zones_for_boss(boss_zone_id: String) -> Array[String]:
+	var unlocked: Array[String] = []
+	match boss_zone_id:
+		"sanctum":
+			for z in ["swamp"]:
+				if not visited_zones.has(z):
+					visited_zones.append(z)
+					unlocked.append(z)
+		"bell_tower":
+			if not visited_zones.has("cove"):
+				visited_zones.append("cove")
+				unlocked.append("cove")
+		"cove":
+			if not visited_zones.has("lab"):
+				visited_zones.append("lab")
+				unlocked.append("lab")
+		"lab":
+			for z in ["wastes", "choir_core"]:
+				if not visited_zones.has(z):
+					visited_zones.append(z)
+					unlocked.append(z)
+	if not unlocked.is_empty():
+		state_changed.emit()
+	return unlocked
 
 
 func retire_hero(hero_name: String, arch: String, lvl: int) -> void:

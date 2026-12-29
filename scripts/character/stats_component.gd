@@ -3,7 +3,12 @@ extends RefCounted
 
 ## Aggregates stats using deterministic Flat -> Additive% -> Multiplicative% ordering.
 
-var _base_stats: Dictionary = {}
+var _base_stats: Dictionary = {
+	"focus": 0.0,
+	"agility": 0.0,
+	"vitality": 0.0,
+	"damage_pct": 0.0,
+}
 var _modifiers: Array[Dictionary] = []
 var _cache: Dictionary = {}
 var _dirty: bool = true
@@ -33,6 +38,30 @@ func get_stat(stat_name: String) -> float:
 	if _dirty:
 		_recompute()
 	return float(_cache.get(stat_name, _base_stats.get(stat_name, 0.0)))
+
+
+func get_damage_pct() -> float:
+	return maxf(-0.90, get_stat("damage_pct"))
+
+
+func get_spell_power_bonus() -> float:
+	return maxf(0.0, get_stat("focus") * 0.025)
+
+
+func get_cooldown_reduction(max_cap: float = 0.35) -> float:
+	return clampf(get_stat("focus") * 0.012, 0.0, max_cap)
+
+
+func get_attack_speed_bonus(max_cap: float = 0.35) -> float:
+	return clampf(get_stat("agility") * 0.012, 0.0, max_cap)
+
+
+func get_crit_chance_capped(max_cap: float = 0.75) -> float:
+	return clampf(get_stat("crit_chance"), 0.0, max_cap)
+
+
+func get_vitality_hp_bonus() -> float:
+	return maxf(0.0, get_stat("vitality") * 6.0)
 
 
 func _recompute() -> void:
