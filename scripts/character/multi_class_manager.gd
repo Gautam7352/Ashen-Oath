@@ -463,13 +463,31 @@ func apply_passives_to_stats(stats: RefCounted) -> void:
 		)
 
 
+func reset_for_class(arch: String) -> void:
+	unlocked_trees.clear()
+	if TREES.has(arch):
+		unlocked_trees.append(arch)
+	else:
+		unlocked_trees.append("vanguard")
+	invested_ranks.clear()
+	var empty_bar: Array[String] = ["", "", "", ""]
+	active_bar = empty_bar
+	skill_points = 2
+	oath_shards = 1
+	var first_skills: Array = TREES[unlocked_trees[0]]["skills"]
+	for s in first_skills:
+		if s["type"] == "active" and skill_points > 0:
+			invest_skill(s["id"])
+
+
 func respec() -> int:
 	var refunded: int = 0
 	for k in invested_ranks.keys():
 		refunded += int(invested_ranks[k])
 	invested_ranks.clear()
 	skill_points += refunded
-	active_bar = ["", "", "", ""]
+	var empty_bar: Array[String] = ["", "", "", ""]
+	active_bar = empty_bar
 	return refunded
 
 

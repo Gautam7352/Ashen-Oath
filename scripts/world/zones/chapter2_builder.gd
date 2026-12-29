@@ -17,8 +17,11 @@ const GazeStatueScript := preload("res://scripts/world/props/gaze_statue.gd")
 
 
 static func build_all(host: Node3D) -> void:
+	host._build_target_zone = "swamp"
 	_build_swamp(host)
+	host._build_target_zone = "abbey"
 	_build_abbey(host)
+	host._build_target_zone = "bell_tower"
 	_build_bell_tower(host)
 
 
@@ -46,7 +49,7 @@ static func _build_swamp(h: Node3D) -> void:
 	h._place(H_PATH + "post_lantern.gltf", c + Vector3(5, 0, -16), 0.0, 1.0)
 	C1._prop(h, c + Vector3(-5.0, 1.0, 21.0), "shrine", "[E] Healing Shrine")
 	h._place(H_PATH + "shrine.gltf", c + Vector3(-5.0, 0, 21.0), 30.0, 1.2)
-	h.add_child(FXFactoryScript.make_ambient_motes(c + Vector3(0, 1.6, 0), 28.0, Color(0.35, 0.98, 0.58), 44))
+	C1._zr(h).add_child(FXFactoryScript.make_ambient_motes(c + Vector3(0, 1.6, 0), 28.0, Color(0.35, 0.98, 0.58), 44))
 
 	# Enemies: Blighted Skeletons, Wraiths, Archers + Swamp Hag Mini-Boss (drops Abbey Key!)
 	C1._enemy(h, "sw_1", "Mire Stalker", "skeleton_rogue", "swamp", c + Vector3(2.5, 1.0, 12.0), 140, 42.0, 16.0, false, false, false, false, "", 16, 65, 36)
@@ -65,7 +68,9 @@ static func _build_swamp(h: Node3D) -> void:
 	h._place(H_PATH + "plaque_candles.gltf", c + Vector3(14.0, 0, 12.0), -45.0, 1.15)
 	C1._prop(h, c + Vector3(14.0, 1.0, 12.0), "lore_lore_07_abbey", "[E] Read: Sister Maren's Note")
 
-	# Gate to Ruined Cloister (requires Abbey Key)
+	# Gate to Ruined Cloister (requires Abbey Key) — FLANKED BY SOLID FENCES!
+	C1._solid_fence(h, c + Vector3(-19.0, 0, -20.5), Vector3(34.0, 3.2, 0.8), 0.0)
+	C1._solid_fence(h, c + Vector3(19.0, 0, -20.5), Vector3(34.0, 3.2, 0.8), 0.0)
 	h._place(H_PATH + "crypt.gltf", c + Vector3(0, 0, -25.5), 0.0, 1.35)
 	C1._gate(h, "abbey_gate", "abbey_key", 0, "Blighted Abbey Gate", c + Vector3(0, 0, -20.5), 0.0)
 	C1._prop(h, c + Vector3(0, 1.0, -19.0), "gate_abbey_gate", "[E] Unlock Abbey (Abbey Key)")
@@ -80,13 +85,15 @@ static func _build_abbey(h: Node3D) -> void:
 	C1._floor(h, c + Vector3(0, -0.5, 0), Vector3(72, 1.0, 58), TexFactory.get_material("crypt_stone", Vector3(14, 12, 1)))
 	C1._bounds(h, c, 70.0, 56.0)
 	C1._wall_line(h, c + Vector3(-32, 0, -27.5), Vector3(1, 0, 0), 17, 0.0)
+	C1._wall_line(h, c + Vector3(-34.5, 0, -23.0), Vector3(0, 0, 1), 12, 90.0)
+	C1._wall_line(h, c + Vector3(34.5, 0, -23.0), Vector3(0, 0, 1), 12, -90.0)
 	h._place(D_PATH + "wall_doorway.glb", c + Vector3(0, 0, -27.2), 0.0, 1.25)
 
 	for px in [-14.0, 14.0]:
 		for pz in [-14.0, 0.0, 14.0]:
 			h._place(D_PATH + "pillar_decorated.gltf.glb", c + Vector3(px, 0, pz), 0.0, 1.2)
 	h._make_lantern_light(c + Vector3(0, 2.5, 0), Color(0.85, 0.92, 0.55), 3.0, 22.0, false)
-	h.add_child(FXFactoryScript.make_ambient_motes(c + Vector3(0, 1.8, 0), 28.0, Color(0.88, 0.95, 0.62), 38))
+	C1._zr(h).add_child(FXFactoryScript.make_ambient_motes(c + Vector3(0, 1.8, 0), 28.0, Color(0.88, 0.95, 0.62), 38))
 
 	# Shadowborn-signature Weeping Statues (freeze when you look at them!)
 	_gaze_statue(h, c + Vector3(-9.0, 1.0, -4.0))
@@ -111,6 +118,8 @@ static func _build_bell_tower(h: Node3D) -> void:
 	C1._floor(h, c + Vector3(0, -0.5, 0), Vector3(42, 1.0, 42), TexFactory.get_material("sanctum_stone", Vector3(9, 9, 1)))
 	C1._bounds(h, c, 40.0, 40.0)
 	C1._wall_line(h, c + Vector3(-16, 0, -19.2), Vector3(1, 0, 0), 9, 0.0)
+	C1._wall_line(h, c + Vector3(-19.5, 0, -15.0), Vector3(0, 0, 1), 8, 90.0)
+	C1._wall_line(h, c + Vector3(19.5, 0, -15.0), Vector3(0, 0, 1), 8, -90.0)
 	for i in range(6):
 		var a := float(i) * TAU / 6.0 + 0.52
 		h._place(D_PATH + "pillar_decorated.gltf.glb", c + Vector3(cos(a) * 14.5, 0, sin(a) * 14.5), 0.0, 1.35)
@@ -119,9 +128,9 @@ static func _build_bell_tower(h: Node3D) -> void:
 		h._make_lantern_light(c + bp + Vector3(0, 1.8, 0), Color(0.28, 0.96, 0.48), 3.8, 18.0, true)
 	C1._cask(h, c + Vector3(-8.0, 0, 0.0))
 	C1._cask(h, c + Vector3(8.0, 0, 0.0))
-	h.add_child(FXFactoryScript.make_ambient_motes(c + Vector3(0, 1.8, 0), 17.0, Color(0.32, 0.98, 0.55), 36))
+	C1._zr(h).add_child(FXFactoryScript.make_ambient_motes(c + Vector3(0, 1.8, 0), 17.0, Color(0.32, 0.98, 0.55), 36))
 
-	var boss := C1._enemy(h, "ch2_boss_matriarch", "The Brood Matriarch", "boss_warden", "bell_tower", c + Vector3(0, 1.5, -4.0), 820, 110.0, 32.0, false, true, false, false, "", 26, 460, 340)
+	var boss := C1._enemy(h, "ch2_boss_matriarch", "The Brood Matriarch", "boss_matriarch", "bell_tower", c + Vector3(0, 1.5, -4.0), 820, 110.0, 32.0, false, true, false, false, "", 26, 460, 340)
 	h._active_boss_ch2 = boss
 	h._make_portal(c + Vector3(0, 1.5, 17.5), "sanctuary", "[E] Ashen Village", Color(1.0, 0.72, 0.28), "bell_tower")
 
@@ -131,11 +140,11 @@ static func _poison_pool(h: Node3D, pos: Vector3, r: float) -> void:
 	p.set_script(PoisonPoolScript)
 	p.radius = r
 	p.position = pos
-	h.add_child(p)
+	C1._zr(h).add_child(p)
 
 
 static func _gaze_statue(h: Node3D, pos: Vector3) -> void:
 	var st := CharacterBody3D.new()
 	st.set_script(GazeStatueScript)
 	st.position = pos
-	h.add_child(st)
+	C1._zr(h).add_child(st)

@@ -6,7 +6,7 @@ extends StaticBody3D
 signal exploded(pos: Vector3, radius: float, damage: int)
 
 const SlashVFXScript := preload("res://scripts/visuals/slash_vfx.gd")
-const MODEL_PATH := "res://assets/models/kaykit/dungeon/keg_decorated.gltf.glb"
+const MODEL_PATH := "res://assets/models/kaykit/dungeon/barrel_large.gltf.glb"
 
 @export var blast_radius: float = 5.0
 @export var blast_damage: int = 75
@@ -38,10 +38,10 @@ func _ready() -> void:
 	tm.outer_radius = 0.50
 	band.mesh = tm
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(1.0, 0.35, 0.12)
+	mat.albedo_color = Color(1.0, 0.28, 0.10)
 	mat.emission_enabled = true
-	mat.emission = Color(1.0, 0.32, 0.08)
-	mat.emission_energy_multiplier = 2.4
+	mat.emission = Color(1.0, 0.26, 0.08)
+	mat.emission_energy_multiplier = 1.6
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	band.material_override = mat
 	band.position = Vector3(0, 0.65, 0)

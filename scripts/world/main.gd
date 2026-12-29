@@ -60,6 +60,11 @@ var _active_boss_ch4: Node3D = null
 var _active_boss_ch5: Node3D = null
 var _combo_lbl: Label
 var _touch_root: Control
+var _zone_roots: Dictionary = {}
+var _build_target_zone: String = "sanctuary"
+var _title_selected_class: String = "vanguard"
+var _has_saved_game: bool = false
+var _continue_btn: Button
 var _modal_open: String = "" # "", "skills", "inventory", "map", "dialogue", "codex"
 var _dialogue_data: Dictionary = {}
 var _in_title: bool = true
@@ -103,7 +108,15 @@ func _ready() -> void:
 	save_sys = SaveSystemScript.new()
 	quest_mgr = QuestManagerScript.new()
 	audio_mgr = AudioManagerScript.new()
+	audio_mgr.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(audio_mgr)
+	_hud.process_mode = Node.PROCESS_MODE_ALWAYS
+
+	for zid in ZONE_META.keys():
+		var zr := Node3D.new()
+		zr.name = "Zone_" + zid
+		add_child(zr)
+		_zone_roots[zid] = zr
 
 	Chapter1BuilderScript.build_all(self)
 	Chapter2BuilderScript.build_all(self)
@@ -153,14 +166,51 @@ func _ready() -> void:
 	_title_overlay.visible = true
 
 	var saved: Dictionary = save_sys.load_state()
-	if not saved.is_empty():
+	_has_saved_game = not saved.is_empty()
+	if _continue_btn:
+		_continue_btn.visible = _has_saved_game
+	if _has_saved_game:
 		_player.load_save_dict(saved)
+		_title_selected_class = _player.origin_class
 		if saved.has("quests"):
 			quest_mgr.from_dict(saved["quests"])
+		_player.heirloom_bonus_dmg = quest_mgr.heirloom_bonus_dmg
 		_sync_world_from_save()
+		_apply_ng_plus_scaling()
+
+	_set_active_zone_visibility("sanctuary")
 
 	if OS.get_cmdline_user_args().has("--capture-shot"):
 		_run_capture_sequence()
+
+
+func get_zone_root(zid: String) -> Node3D:
+	if _zone_roots.has(zid):
+		return _zone_roots[zid]
+	return self
+
+
+func _set_active_zone_visibility(active_zid: String) -> void:
+	for zid in _zone_roots.keys():
+		var zr: Node3D = _zone_roots[zid]
+		var on: bool = (String(zid) == active_zid)
+		zr.visible = on
+		zr.process_mode = Node.PROCESS_MODE_INHERIT if on else Node.PROCESS_MODE_DISABLED
+
+
+func _apply_ng_plus_scaling() -> void:
+	var ng := int(quest_mgr.ng_plus_level)
+	if ng <= 0:
+		return
+	var hp_mult := 1.0 + float(ng) * 0.35
+	var dmg_mult := 1.0 + float(ng) * 0.25
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if not e.has_meta("base_max_hp"):
+			e.set_meta("base_max_hp", e.max_hp)
+			e.set_meta("base_dmg", e.attack_damage)
+		e.max_hp = int(round(float(e.get_meta("base_max_hp")) * hp_mult))
+		e.current_hp = mini(e.current_hp, e.max_hp)
+		e.attack_damage = int(round(float(e.get_meta("base_dmg")) * dmg_mult))
 
 
 func _wire_enemy(enemy: Node3D) -> void:
@@ -199,6 +249,9 @@ func _sync_world_from_save() -> void:
 	for br in get_tree().get_nodes_in_group("braziers"):
 		if quest_mgr.brazier_lit_ids.has(br.brazier_id):
 			br.light_now(true)
+	for mr in get_tree().get_nodes_in_group("mirrors"):
+		if quest_mgr.aligned_mirrors.has(mr.mirror_id):
+			mr.set_aligned_silent()
 	if _companion:
 		_companion.visible = quest_mgr.tomas_freed and quest_mgr.companion_enabled
 
@@ -212,6 +265,8 @@ func _process(delta: float) -> void:
 
 	for fl in _flicker_lights:
 		var light: OmniLight3D = fl["node"]
+		if not is_instance_valid(light) or not light.is_visible_in_tree():
+			continue
 		var base_e: float = fl["energy"]
 		light.light_energy = base_e * (0.86 + 0.14 * sin(_time * 9.5 + fl["phase"]) + 0.06 * sin(_time * 22.0))
 
@@ -255,13 +310,42 @@ func _start_game(load_existing: bool) -> void:
 	_in_title = false
 	_title_overlay.visible = false
 	_hud_root.visible = true
+	get_tree().paused = false
 	_player.input_blocked = false
 	_cam.orbit_title = false
 	if not load_existing:
 		save_sys.reset_all_enemies()
 		save_sys.secrets_found.clear()
+		quest_mgr.keys.clear()
+		quest_mgr.codex_unlocked.clear()
+		quest_mgr.opened_gates.clear()
+		quest_mgr.opened_chests.clear()
+		quest_mgr.broken_walls.clear()
+		quest_mgr.brazier_lit_ids.clear()
+		quest_mgr.aligned_mirrors.clear()
+		var init_z: Array[String] = ["sanctuary", "courtyard", "swamp"]
+		quest_mgr.visited_zones = init_z
+		quest_mgr.boss_ch1_slain = false
+		quest_mgr.boss_ch2_slain = false
+		quest_mgr.boss_ch3_slain = false
+		quest_mgr.boss_ch4_slain = false
+		quest_mgr.boss_ch5_slain = false
+		quest_mgr.tomas_freed = false
+		quest_mgr.well_tosses = 0
+		quest_mgr.sunbell_shards = 0
+		quest_mgr.mirrors_aligned = 0
+		quest_mgr.ending_choice = ""
+		_player.level = 1
+		_player.xp = 0
+		_player.xp_needed = 100
+		_player.loot.create_starter_items()
+		_player.loot.gold = 200
+		_player.set_origin_class(_title_selected_class)
+		_player.heirloom_bonus_dmg = quest_mgr.heirloom_bonus_dmg
 		for e in get_tree().get_nodes_in_group("enemies"):
 			e.respawn_full()
+		_apply_ng_plus_scaling()
+		_save_progress()
 	_teleport_to_zone("sanctuary")
 	audio_mgr.play("secret", 0.04, -10.0)
 
@@ -277,7 +361,7 @@ func _on_impact_feel(shake: float, hitstop_sec: float, zoom: float) -> void:
 
 # ==================== BUILDER HOOKS (called by Chapter1Builder) ====================
 
-func _place(path: String, pos: Vector3, yaw_deg: float = 0.0, s: float = 1.0) -> Node3D:
+func _place(path: String, pos: Vector3, yaw_deg: float = 0.0, s: float = 1.0, parent_zone: String = "") -> Node3D:
 	if not _model_cache.has(path):
 		if ResourceLoader.exists(path):
 			_model_cache[path] = load(path)
@@ -288,22 +372,25 @@ func _place(path: String, pos: Vector3, yaw_deg: float = 0.0, s: float = 1.0) ->
 	inst.position = pos
 	inst.rotation_degrees.y = yaw_deg
 	inst.scale = Vector3(s, s, s)
-	add_child(inst)
+	var target_parent: Node3D = get_zone_root(parent_zone if parent_zone != "" else _build_target_zone)
+	target_parent.add_child(inst)
 	return inst
 
 
-func _make_lantern_light(pos: Vector3, col: Color, energy: float, r: float = 13.0, with_fire: bool = true) -> void:
+func _make_lantern_light(pos: Vector3, col: Color, energy: float, r: float = 13.0, with_fire: bool = true, parent_zone: String = "") -> void:
+	var target_parent: Node3D = get_zone_root(parent_zone if parent_zone != "" else _build_target_zone)
 	var light := OmniLight3D.new()
 	light.position = pos + Vector3(0, 0.6, 0)
 	light.light_color = col
 	light.omni_range = r
-	add_child(light)
+	target_parent.add_child(light)
 	_flicker_lights.append({"node": light, "energy": energy, "phase": randf() * 6.28})
 	if with_fire:
-		add_child(FXFactoryScript.make_fire_particles(pos, col.lightened(0.25), col.darkened(0.25), 0.72))
+		target_parent.add_child(FXFactoryScript.make_fire_particles(pos, col.lightened(0.25), col.darkened(0.25), 0.72))
 
 
 func _make_portal(pos: Vector3, target_zone: String, prompt: String, col: Color, owner_zone: String) -> void:
+	var target_parent: Node3D = get_zone_root(owner_zone)
 	var prop := Area3D.new()
 	prop.set_script(InteractableScript)
 	prop.interact_type = "portal"
@@ -311,26 +398,33 @@ func _make_portal(pos: Vector3, target_zone: String, prompt: String, col: Color,
 	prop.prompt_text = prompt
 	prop.position = pos
 	prop.add_to_group("interactables")
+	# Stone archway frame so portals feel grounded instead of flat floating panes!
+	var arch_path := "res://assets/models/kaykit/halloween/arch_gate.gltf"
+	if ResourceLoader.exists(arch_path):
+		var arch: Node3D = load(arch_path).instantiate()
+		arch.position = Vector3(0, -1.5, 0)
+		arch.scale = Vector3(1.12, 1.12, 1.12)
+		prop.add_child(arch)
 	var gate := MeshInstance3D.new()
 	var bm := BoxMesh.new()
-	bm.size = Vector3(2.2, 2.8, 0.14)
+	bm.size = Vector3(2.1, 2.7, 0.16)
 	gate.mesh = bm
 	var gm := StandardMaterial3D.new()
-	gm.albedo_color = Color(col.r, col.g, col.b, 0.36)
+	gm.albedo_color = Color(col.r, col.g, col.b, 0.34)
 	gm.emission_enabled = true
 	gm.emission = col
-	gm.emission_energy_multiplier = 1.65
+	gm.emission_energy_multiplier = 1.45
 	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	gate.material_override = gm
 	prop.add_child(gate)
-	prop.add_child(FXFactoryScript.make_ambient_motes(Vector3.ZERO, 1.0, col, 16))
+	prop.add_child(FXFactoryScript.make_ambient_motes(Vector3.ZERO, 1.0, col, 14))
 	var glow := OmniLight3D.new()
 	glow.light_color = col
-	glow.light_energy = 2.4
-	glow.omni_range = 9.0
+	glow.light_energy = 2.0
+	glow.omni_range = 8.5
 	prop.add_child(glow)
-	add_child(prop)
+	target_parent.add_child(prop)
 	if not _portal_positions.has(owner_zone):
 		_portal_positions[owner_zone] = []
 	_portal_positions[owner_zone].append(pos)
@@ -396,19 +490,29 @@ func _build_title_screen() -> void:
 		cb.add_theme_stylebox_override("normal", _make_panel_style(Color(0.07, 0.07, 0.12, 0.90), Color(0.82, 0.64, 0.28), 2, 6))
 		var arch: String = pair[1]
 		cb.pressed.connect(func() -> void:
-			_player.set_origin_class(arch)
+			_title_selected_class = arch
+			_player.preview_origin_class(arch)
 			audio_mgr.play("swing_1", 0.05)
 		)
 		class_row.add_child(cb)
 	var play_row := HBoxContainer.new()
 	play_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	play_row.add_theme_constant_override("separation", 14)
 	bot.add_child(play_row)
+	_continue_btn = Button.new()
+	_continue_btn.text = "CONTINUE"
+	_continue_btn.custom_minimum_size = Vector2(220, 54)
+	_continue_btn.add_theme_font_size_override("font_size", 22)
+	_continue_btn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.62, 0.12, 0.16, 0.96), Color(0.98, 0.78, 0.30), 2, 8))
+	_continue_btn.visible = _has_saved_game
+	_continue_btn.pressed.connect(func() -> void: _start_game(true))
+	play_row.add_child(_continue_btn)
 	var play_btn := Button.new()
-	play_btn.text = "PLAY"
-	play_btn.custom_minimum_size = Vector2(260, 54)
-	play_btn.add_theme_font_size_override("font_size", 24)
-	play_btn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.62, 0.12, 0.16, 0.96), Color(0.98, 0.78, 0.30), 2, 8))
-	play_btn.pressed.connect(func() -> void: _start_game(true))
+	play_btn.text = "NEW GAME"
+	play_btn.custom_minimum_size = Vector2(220, 54)
+	play_btn.add_theme_font_size_override("font_size", 22)
+	play_btn.add_theme_stylebox_override("normal", _make_panel_style(Color(0.16, 0.20, 0.36, 0.96), Color(0.86, 0.68, 0.30), 2, 8))
+	play_btn.pressed.connect(func() -> void: _start_game(false))
 	play_row.add_child(play_btn)
 
 
@@ -505,11 +609,16 @@ func _build_hud() -> void:
 		var target_m: String = pair[1]
 		btn.pressed.connect(func() -> void: _toggle_modal(target_m))
 		menu_row.add_child(btn)
+	var quest_panel := PanelContainer.new()
+	quest_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.05, 0.05, 0.09, 0.80), Color(0.76, 0.60, 0.26, 0.75), 1, 6))
+	tr.add_child(quest_panel)
 	_quest_lbl = Label.new()
 	_quest_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_quest_lbl.add_theme_font_size_override("font_size", 11)
-	_quest_lbl.modulate = Color(0.88, 0.90, 0.98)
-	tr.add_child(_quest_lbl)
+	_quest_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_quest_lbl.custom_minimum_size = Vector2(246, 0)
+	_quest_lbl.modulate = Color(0.94, 0.94, 0.98)
+	quest_panel.add_child(_quest_lbl)
 
 	# Combo Hit Counter (Right-Center, P5 Arcade Juice!)
 	_combo_lbl = Label.new()
@@ -589,10 +698,10 @@ func _build_hud() -> void:
 	_modal_panel.anchor_right = 0.5
 	_modal_panel.anchor_top = 0.5
 	_modal_panel.anchor_bottom = 0.5
-	_modal_panel.offset_left = -375
-	_modal_panel.offset_right = 375
-	_modal_panel.offset_top = -255
-	_modal_panel.offset_bottom = 255
+	_modal_panel.offset_left = -390
+	_modal_panel.offset_right = 390
+	_modal_panel.offset_top = -265
+	_modal_panel.offset_bottom = 265
 	_modal_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.06, 0.11, 0.96), Color(0.86, 0.68, 0.30), 2, 10))
 	_modal_panel.visible = false
 	_hud_root.add_child(_modal_panel)
@@ -621,6 +730,9 @@ func _build_hud() -> void:
 func _teleport_to_zone(zone_id: String) -> void:
 	if not ZONE_META.has(zone_id): return
 	current_zone = zone_id
+	_set_active_zone_visibility(zone_id)
+	quest_mgr.mark_zone_visited(zone_id)
+	_player.reset_hit_combo()
 	_player.global_position = ZONE_META[zone_id]["spawn"]
 	if _companion and _companion.visible:
 		_companion.global_position = _player.global_position + Vector3(-2.0, 0, 1.5)
@@ -650,7 +762,7 @@ func _refresh_zone_hud() -> void:
 	var found: int = save_sys.count_secrets_in_zone(current_zone)
 	_secrets_lbl.text = "★ Secrets: %d / %d" % [found, total] if total > 0 else String(meta.get("subtitle", ""))
 	if _quest_lbl:
-		_quest_lbl.text = quest_mgr.get_tracker_text()
+		_quest_lbl.text = quest_mgr.get_tracker_text(current_zone)
 
 
 func _on_interacted_prop(prop: Node) -> void:
@@ -696,6 +808,15 @@ func _on_interacted_prop(prop: Node) -> void:
 		return
 
 	match itype:
+		"chest":
+			if prop.has_method("trigger"):
+				prop.trigger()
+		"brazier":
+			if prop.has_method("light_now"):
+				prop.light_now(false)
+		"mirror":
+			if prop.has_method("trigger"):
+				prop.trigger()
 		"portal":
 			audio_mgr.play("ethereal_slash", 0.05)
 			_save_progress()
@@ -777,10 +898,10 @@ func _on_cask_exploded(pos: Vector3, radius: float, dmg: int) -> void:
 	audio_mgr.play("takedown")
 	_on_impact_feel(0.55, 0.04, 0.08)
 	for e in get_tree().get_nodes_in_group("enemies"):
-		if not e.is_dead and pos.distance_to(e.global_position) <= radius:
+		if not e.is_dead and e.is_visible_in_tree() and pos.distance_to(e.global_position) <= radius:
 			e.apply_damage(dmg, 42.0, pos, false)
 	for other in get_tree().get_nodes_in_group("explosive_casks"):
-		if is_instance_valid(other) and not other.is_broken and pos.distance_to(other.global_position) <= radius:
+		if is_instance_valid(other) and other.is_visible_in_tree() and not other.is_broken and pos.distance_to(other.global_position) <= radius:
 			other.smash()
 
 
@@ -797,7 +918,7 @@ func _spawn_loot_orb(pos: Vector3, payload: Dictionary, col: Color, pillar: bool
 	orb.position = pos
 	orb.setup(payload, _player, col, pillar)
 	orb.collected.connect(_on_loot_collected)
-	add_child(orb)
+	get_zone_root(current_zone).add_child(orb)
 
 
 func _on_loot_collected(payload: Dictionary) -> void:
@@ -827,13 +948,14 @@ func _on_enemy_hp_changed(enemy_node: Node3D, cur_hp: int, m_hp: int) -> void:
 		_boss_lbl.text = "%s  —  Phase %d" % [enemy_node.enemy_name, enemy_node.boss_phase]
 
 
-func _on_boss_summon(pos: Vector3, rig_k: String) -> void:
+func _on_boss_summon(pos: Vector3, rig_k: String, owner_zone: String = "") -> void:
+	var z := owner_zone if owner_zone != "" else current_zone
 	var w := CharacterBody3D.new()
 	w.set_script(EnemyAIScript)
 	w.enemy_uid = "boss_summon_%d" % Time.get_ticks_msec()
 	w.enemy_name = "Warden's Shade"
 	w.rig_kind = rig_k
-	w.zone_id = "sanctum"
+	w.zone_id = z
 	w.max_hp = 95
 	w.max_stagger = 40.0
 	w.is_spectral = true
@@ -848,9 +970,9 @@ func _on_boss_summon(pos: Vector3, rig_k: String) -> void:
 	cap.height = 1.1
 	col.shape = cap
 	w.add_child(col)
-	add_child(w)
+	get_zone_root(z).add_child(w)
 	_wire_enemy(w)
-	_on_combat_log("The Warden summons spectral Shades! Press [Tab] for Ethereal!")
+	_on_combat_log("The boss summons spectral Shades! Press [Tab] for Ethereal!")
 
 
 func _on_enemy_died(enemy_node: Node3D, was_takedown: bool) -> void:
@@ -878,17 +1000,21 @@ func _on_enemy_died(enemy_node: Node3D, was_takedown: bool) -> void:
 	if enemy_node.is_boss:
 		_boss_box.visible = false
 		if enemy_node.zone_id == "choir_core":
+			quest_mgr.boss_ch5_slain = true
 			quest_mgr.sunbell_shards = 5
 			_open_ending_modal()
 		elif enemy_node.zone_id == "lab":
+			quest_mgr.boss_ch4_slain = true
 			quest_mgr.sunbell_shards = maxi(4, quest_mgr.sunbell_shards)
 			quest_mgr.unlock_lore("lore_10_twist")
 			_open_codex_entry("lore_10_twist")
 		elif enemy_node.zone_id == "cove":
+			quest_mgr.boss_ch3_slain = true
 			quest_mgr.sunbell_shards = maxi(3, quest_mgr.sunbell_shards)
 			quest_mgr.unlock_lore("lore_09_cove")
 			_open_codex_entry("lore_09_cove")
 		elif enemy_node.zone_id == "bell_tower":
+			quest_mgr.boss_ch2_slain = true
 			quest_mgr.sunbell_shards = maxi(2, quest_mgr.sunbell_shards)
 			quest_mgr.unlock_lore("lore_08_ch2_victory")
 			_open_codex_entry("lore_08_ch2_victory")
@@ -950,7 +1076,7 @@ func _on_hud_updated(state: Dictionary) -> void:
 
 func _on_combo_changed(count: int) -> void:
 	if _combo_lbl == null: return
-	if count < 2:
+	if count < 2 or _modal_open != "":
 		_combo_lbl.visible = false
 		return
 	_combo_lbl.visible = true
@@ -959,9 +1085,9 @@ func _on_combo_changed(count: int) -> void:
 	_combo_lbl.modulate = Color(1.0, 0.35, 0.25) if count >= 8 else Color(1.0, 0.85, 0.25)
 
 
-func _on_mirror_aligned(_mid: String, is_aligned: bool) -> void:
-	if is_aligned:
-		quest_mgr.mirrors_aligned += 1
+func _on_mirror_aligned(mid: String, is_aligned: bool) -> void:
+	if is_aligned and quest_mgr.mark_id_once(quest_mgr.aligned_mirrors, mid):
+		quest_mgr.mirrors_aligned = quest_mgr.aligned_mirrors.size()
 		audio_mgr.play("secret")
 		_on_combat_log("Looking Glass aligned! (%d / 2)" % quest_mgr.mirrors_aligned)
 		if quest_mgr.mirrors_aligned >= 2:
@@ -992,7 +1118,7 @@ func _on_summon_thrall(pos: Vector3) -> void:
 	var th := CharacterBody3D.new()
 	th.set_script(ThrallAIScript)
 	th.position = pos
-	add_child(th)
+	get_zone_root(current_zone).add_child(th)
 	th.setup(_player)
 	audio_mgr.play("secret")
 	_on_combat_log("Raised Skeletal Thrall ally for 14s!")
@@ -1040,14 +1166,18 @@ func _toggle_modal(which: String) -> void:
 		return
 	_modal_open = which
 	_player.input_blocked = true
+	get_tree().paused = true
+	if _combo_lbl: _combo_lbl.visible = false
 	_modal_panel.visible = true
 	_rebuild_modal()
 
 
 func _close_modal() -> void:
 	_modal_open = ""
+	get_tree().paused = false
 	_player.input_blocked = false
 	if _modal_panel: _modal_panel.visible = false
+	_on_combo_changed(_player._hit_combo_count)
 
 
 func _rebuild_modal() -> void:
@@ -1102,8 +1232,8 @@ func _rebuild_modal() -> void:
 					_modal_body.add_child(lbl)
 				else:
 					var locked := Label.new()
-					locked.text = "\n[Undiscovered Note]"
-					locked.modulate = Color(0.5, 0.5, 0.55)
+					locked.text = "\n[Undiscovered Note]  —  %s" % String(entry.get("hint", "Explore Ashen-Oath"))
+					locked.modulate = Color(0.58, 0.60, 0.68)
 					_modal_body.add_child(locked)
 		"skills":
 			_modal_title.text = "Multi-Class Skill Trees  (SP: %d | Oath Shards: %d)" % [_player.multiclass.skill_points, _player.multiclass.oath_shards]
@@ -1136,7 +1266,9 @@ func _rebuild_modal() -> void:
 				for skill in t["skills"]:
 					var sid: String = skill["id"]
 					var rank: int = int(_player.multiclass.invested_ranks.get(sid, 0))
+					var srow := HBoxContainer.new()
 					var btn := Button.new()
+					btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 					btn.text = "%s (Rank %d) — %s" % [skill["name"], rank, skill["desc"]]
 					btn.disabled = (not unlocked) or (_player.multiclass.skill_points < 1)
 					btn.pressed.connect(func() -> void:
@@ -1146,9 +1278,24 @@ func _rebuild_modal() -> void:
 						_save_progress()
 						_rebuild_modal()
 					)
-					_modal_body.add_child(btn)
+					srow.add_child(btn)
+					if skill["type"] == "active" and rank > 0:
+						for slot_i in range(4):
+							var sbtn := Button.new()
+							sbtn.text = "[%d]" % (slot_i + 1)
+							var eq_here: bool = (_player.multiclass.active_bar[slot_i] == sid)
+							sbtn.disabled = eq_here
+							var chosen_slot := slot_i
+							sbtn.pressed.connect(func() -> void:
+								_player.multiclass.equip_active(chosen_slot, sid)
+								_player._emit_hud()
+								_save_progress()
+								_rebuild_modal()
+							)
+							srow.add_child(sbtn)
+					_modal_body.add_child(srow)
 		"inventory":
-			_modal_title.text = "Forge, Gems & 100% Resale  (Gold: %d | Bag: %d/%d)" % [_player.loot.gold, _player.loot.inventory.size(), _player.loot.max_bag_slots]
+			_modal_title.text = "Forge, Gems & 100%% Resale  (Gold: %d | Bag: %d/%d)" % [_player.loot.gold, _player.loot.inventory.size(), _player.loot.max_bag_slots]
 			var gem_lbl := Label.new()
 			gem_lbl.text = "Loose Gems: %s" % (", ".join(_player.loot.gems) if not _player.loot.gems.is_empty() else "None")
 			_modal_body.add_child(gem_lbl)
@@ -1230,7 +1377,13 @@ func _rebuild_modal() -> void:
 			var sc_dict: Dictionary = {}
 			for zid in ZONE_META.keys():
 				sc_dict[zid] = save_sys.count_secrets_in_zone(zid)
-			wmap.build(current_zone, sc_dict, ZONE_META)
+			var defeated_bosses: Array[String] = []
+			if quest_mgr.boss_ch1_slain: defeated_bosses.append("sanctum")
+			if quest_mgr.boss_ch2_slain: defeated_bosses.append("bell_tower")
+			if quest_mgr.boss_ch3_slain: defeated_bosses.append("cove")
+			if quest_mgr.boss_ch4_slain: defeated_bosses.append("lab")
+			if quest_mgr.boss_ch5_slain: defeated_bosses.append("choir_core")
+			wmap.build(current_zone, sc_dict, ZONE_META, quest_mgr.visited_zones, defeated_bosses)
 			wmap.zone_selected.connect(func(zid: String) -> void:
 				_close_modal()
 				_teleport_to_zone(zid)
@@ -1238,18 +1391,20 @@ func _rebuild_modal() -> void:
 			wmap.reset_requested.connect(func() -> void:
 				save_sys.reset_all_enemies()
 				for e in get_tree().get_nodes_in_group("enemies"): e.respawn_full()
+				_apply_ng_plus_scaling()
 				_save_progress()
 				_close_modal()
 			)
 			wmap.retire_requested.connect(func() -> void:
 				quest_mgr.retire_hero("Oathbound #%d" % (quest_mgr.retired_heroes.size() + 1), _player.origin_class, _player.level)
-				_player.weapons[0]["base_damage"] += 12.0
+				_player.heirloom_bonus_dmg = quest_mgr.heirloom_bonus_dmg
 				save_sys.reset_all_enemies()
 				for e in get_tree().get_nodes_in_group("enemies"): e.respawn_full()
+				_apply_ng_plus_scaling()
 				_save_progress()
 				_close_modal()
 				_teleport_to_zone("sanctuary")
-				_on_combat_log("Hero retired to Ember! Legacy Heirloom (+12 dmg) passed on!")
+				_on_combat_log("Hero retired to Ember! Legacy Heirloom (+%.0f dmg, NG+%d)!" % [quest_mgr.heirloom_bonus_dmg, quest_mgr.ng_plus_level])
 			)
 			_modal_body.add_child(wmap)
 

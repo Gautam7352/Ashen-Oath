@@ -14,16 +14,26 @@ const FireTileScript := preload("res://scripts/world/props/fire_tile.gd")
 
 
 static func build_all(host: Node3D) -> void:
+	host._build_target_zone = "wastes"
 	_build_wastes(host)
+	host._build_target_zone = "choir_core"
 	_build_choir_core(host)
 
 
 # ==================== ZONE 5A: SHATTERED WASTES (76x58 — PATH OF FIRE!) ====================
 static func _build_wastes(h: Node3D) -> void:
 	var c := Vector3(0, 0, -420)
-	C1._skirt(h, c, Color(0.08, 0.03, 0.05), 220.0)
+	C1._skirt(h, c, Color(0.24, 0.06, 0.03), 220.0) # Smoldering lava horizon skirt!
 	C1._floor(h, c + Vector3(0, -0.5, 0), Vector3(76, 1.0, 58), TexFactory.get_material("sanctum_stone", Vector3(14, 12, 1)))
 	C1._bounds(h, c, 74.0, 56.0)
+	# Perimeter ruined walls, dead trees & jagged obsidian pillars!
+	C1._wall_line(h, c + Vector3(-34, 0, -27.5), Vector3(1, 0, 0), 18, 0.0)
+	C1._wall_line(h, c + Vector3(-36.5, 0, -22), Vector3(0, 0, 1), 12, 90.0)
+	C1._wall_line(h, c + Vector3(36.5, 0, -22), Vector3(0, 0, 1), 12, -90.0)
+	for pp in [Vector3(-12, 0, -14), Vector3(12, 0, -14), Vector3(-12, 0, 10), Vector3(12, 0, 10)]:
+		h._place(D_PATH + "pillar_decorated.gltf.glb", c + pp, 0.0, 1.25)
+	for tp in [Vector3(-24, 0, 12), Vector3(24, 0, 12), Vector3(-24, 0, -18), Vector3(24, 0, -18)]:
+		h._place(H_PATH + "tree_dead_large_decorated.gltf", c + tp, randf_range(0, 360), 1.35)
 
 	# Path of Fire rhythmic gauntlet along the central bridge!
 	for i in range(6):
@@ -34,7 +44,7 @@ static func _build_wastes(h: Node3D) -> void:
 	for bp in [Vector3(-18, 0, -14), Vector3(18, 0, -14), Vector3(-18, 0, 14), Vector3(18, 0, 14)]:
 		h._place(D_PATH + "torch_lit.gltf.glb", c + bp, 0.0, 1.35)
 		h._make_lantern_light(c + bp + Vector3(0, 1.8, 0), Color(1.0, 0.38, 0.14), 3.6, 18.0, true)
-	h.add_child(FXFactoryScript.make_ambient_motes(c + Vector3(0, 1.8, 0), 32.0, Color(1.0, 0.48, 0.22), 46))
+	C1._zr(h).add_child(FXFactoryScript.make_ambient_motes(c + Vector3(0, 1.8, 0), 32.0, Color(1.0, 0.48, 0.22), 46))
 
 	C1._enemy(h, "ws_1", "Ash Revenant", "wraith", "wastes", c + Vector3(-14.0, 1.0, 0.0), 220, 58.0, 22.0, true, false, false, true, "", 24, 118, 68)
 	C1._enemy(h, "ws_2", "Choir Knight", "skeleton", "wastes", c + Vector3(14.0, 1.0, 0.0), 235, 62.0, 32.0, false, false, false, false, "", 24, 122, 72)
@@ -56,15 +66,18 @@ static func _build_choir_core(h: Node3D) -> void:
 	C1._skirt(h, c, Color(0.05, 0.02, 0.09), 200.0)
 	C1._floor(h, c + Vector3(0, -0.5, 0), Vector3(44, 1.0, 44), TexFactory.get_material("sanctum_stone", Vector3(10, 10, 1)))
 	C1._bounds(h, c, 42.0, 42.0)
+	C1._wall_line(h, c + Vector3(-18, 0, -20.2), Vector3(1, 0, 0), 10, 0.0)
+	C1._wall_line(h, c + Vector3(-20.5, 0, -16.0), Vector3(0, 0, 1), 9, 90.0)
+	C1._wall_line(h, c + Vector3(20.5, 0, -16.0), Vector3(0, 0, 1), 9, -90.0)
 	for i in range(8):
 		var a := float(i) * TAU / 8.0 + 0.4
 		h._place(D_PATH + "pillar_decorated.gltf.glb", c + Vector3(cos(a) * 15.5, 0, sin(a) * 15.5), 0.0, 1.45)
 	for bp in [Vector3(-11, 0, -11), Vector3(11, 0, -11), Vector3(-11, 0, 10), Vector3(11, 0, 10)]:
 		h._place(D_PATH + "torch_lit.gltf.glb", c + bp, 0.0, 1.4)
 		h._make_lantern_light(c + bp + Vector3(0, 1.8, 0), Color(0.86, 0.28, 1.0), 4.0, 20.0, true)
-	h.add_child(FXFactoryScript.make_ambient_motes(c + Vector3(0, 2.0, 0), 18.0, Color(0.88, 0.36, 1.0), 48))
+	C1._zr(h).add_child(FXFactoryScript.make_ambient_motes(c + Vector3(0, 2.0, 0), 18.0, Color(0.88, 0.36, 1.0), 48))
 
-	h._active_boss_ch5 = C1._enemy(h, "ch5_boss_sovereign", "The Hollow Sovereign", "boss_warden", "choir_core", c + Vector3(0, 1.5, -4.5), 1450, 140.0, 40.0, false, true, false, false, "", 34, 900, 800)
+	h._active_boss_ch5 = C1._enemy(h, "ch5_boss_sovereign", "The Hollow Sovereign", "boss_sovereign", "choir_core", c + Vector3(0, 1.5, -4.5), 1450, 140.0, 40.0, false, true, false, false, "", 34, 900, 800)
 	h._make_portal(c + Vector3(0, 1.5, 18.0), "sanctuary", "[E] Ashen Village", Color(1.0, 0.72, 0.28), "choir_core")
 
 
@@ -73,4 +86,4 @@ static func _fire_tile(h: Node3D, pos: Vector3, offset: float) -> void:
 	ft.set_script(FireTileScript)
 	ft.phase_offset = offset
 	ft.position = pos
-	h.add_child(ft)
+	C1._zr(h).add_child(ft)

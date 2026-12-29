@@ -57,6 +57,7 @@ var weapons: Array[Dictionary] = [
 var active_weapon_idx: int = 0
 var skill_cooldowns: Dictionary = {}
 
+var heirloom_bonus_dmg: float = 0.0
 var _combo_step: int = 0
 var _combo_reset_timer: float = 0.0
 var _hit_combo_count: int = 0
@@ -93,23 +94,27 @@ func _ready() -> void:
 	_emit_hud()
 
 
+func preview_origin_class(arch: String) -> void:
+	origin_class = arch
+	if hero_rig:
+		hero_rig.build_archetype(arch)
+		hero_rig.set_weapon_visual(weapons[active_weapon_idx]["damage_type"])
+
+
 func set_origin_class(arch: String) -> void:
 	origin_class = arch
 	if hero_rig:
 		hero_rig.build_archetype(arch)
 		hero_rig.set_weapon_visual(weapons[active_weapon_idx]["damage_type"])
 	if multiclass:
-		multiclass.unlocked_trees.clear()
-		multiclass.unlocked_trees.append(arch)
-		multiclass.invested_ranks.clear()
-		multiclass.active_bar = ["", "", "", ""]
-		multiclass.skill_points = 2
-		multiclass.oath_shards = 1
-		var first_skills: Array = MultiClassScript.TREES[arch]["skills"]
-		for s in first_skills:
-			if s["type"] == "active" and multiclass.skill_points > 0:
-				multiclass.invest_skill(s["id"])
+		multiclass.reset_for_class(arch)
 		recompute_stats(true)
+
+
+func reset_hit_combo() -> void:
+	_hit_combo_count = 0
+	_hit_combo_timer = 0.0
+	combo_changed.emit(0)
 
 
 func recompute_stats(refill_vitals: bool = false) -> void:
@@ -289,13 +294,21 @@ func perform_attack() -> void:
 	play_sfx.emit("ethereal_slash" if weapon["damage_type"] == "ethereal" else ("swing_heavy" if is_finisher else "swing_%d" % _combo_step))
 
 	_smash_nearby_breakables(attack_range)
-	_hit_training_dummies(attack_range, int(round(weapon["base_damage"] * ratio)))
+	_ignite_nearby_braziers(attack_range)
+	_hit_training_dummies(attack_range, int(round((weapon["base_damage"] + heirloom_bonus_dmg) * ratio)))
 	var hit_any := false
+	var fwd := Vector3(sin(rotation.y), 0.0, cos(rotation.y))
 	for enemy in get_tree().get_nodes_in_group("enemies"):
-		if enemy.is_dead:
+		if enemy.is_dead or not enemy.is_visible_in_tree():
 			continue
-		if global_position.distance_to(enemy.global_position) <= attack_range * (1.15 if is_finisher else 1.0):
-			_deal_hit_to_enemy(enemy, weapon["base_damage"], ratio, weapon["damage_type"], weapon["stagger"] * stag_mult, weapon["life_drain_pct"])
+		var reach := attack_range * (1.15 if is_finisher else 1.0)
+		if global_position.distance_to(enemy.global_position) <= reach:
+			var to_e: Vector3 = enemy.global_position - global_position
+			to_e.y = 0.0
+			# Generous ~170° forward arc (always hit if point-blank < 1.8m)
+			if to_e.length() >= 1.8 and fwd.dot(to_e.normalized()) < -0.10:
+				continue
+			_deal_hit_to_enemy(enemy, weapon["base_damage"] + heirloom_bonus_dmg, ratio, weapon["damage_type"], weapon["stagger"] * stag_mult, weapon["life_drain_pct"])
 			hit_any = true
 			if not is_finisher:
 				break
@@ -312,11 +325,13 @@ func _perform_charged_spin() -> void:
 	SlashVFXScript.spawn_slash_arc(get_parent(), global_position, rotation.y, col, 4.8, true)
 	play_sfx.emit("swing_heavy")
 	_smash_nearby_breakables(4.8)
+	_ignite_nearby_braziers(4.8)
+	_hit_training_dummies(4.8, int(round((weapon["base_damage"] + heirloom_bonus_dmg) * 2.15)))
 	for enemy in get_tree().get_nodes_in_group("enemies"):
-		if enemy.is_dead:
+		if enemy.is_dead or not enemy.is_visible_in_tree():
 			continue
 		if global_position.distance_to(enemy.global_position) <= 4.8:
-			_deal_hit_to_enemy(enemy, weapon["base_damage"], 2.15, weapon["damage_type"], weapon["stagger"] * 1.8, weapon["life_drain_pct"])
+			_deal_hit_to_enemy(enemy, weapon["base_damage"] + heirloom_bonus_dmg, 2.15, weapon["damage_type"], weapon["stagger"] * 1.8, weapon["life_drain_pct"])
 	impact_feel.emit(0.45, 0.055, 0.10)
 	combat_log.emit("CHARGED SPIN CLEAVE!")
 
@@ -344,7 +359,8 @@ func cast_active_slot(slot_idx: int) -> void:
 	if float(def.get("dash_distance", 0.0)) > 0.0:
 		var fwd := Vector3(sin(rotation.y), 0.0, cos(rotation.y))
 		SlashVFXScript.spawn_burst(get_parent(), global_position, s_color, 8, 2.8)
-		global_position += fwd * float(def["dash_distance"])
+		# Physics-safe dash: never tunnel through locked gates, walls, or zone boundaries!
+		move_and_collide(fwd * float(def["dash_distance"]))
 
 	if int(def.get("heal_self", 0)) > 0:
 		var heal: int = int(round(float(def["heal_self"]) * rank_bonus))
@@ -359,18 +375,19 @@ func cast_active_slot(slot_idx: int) -> void:
 	SlashVFXScript.spawn_slash_arc(get_parent(), global_position, rotation.y, s_color, s_range * 0.9, bool(def.get("is_aoe", false)))
 	play_sfx.emit("ethereal_slash" if def["damage_type"] in ["ethereal", "psychic"] else "swing_heavy")
 	_smash_nearby_breakables(s_range)
-
+	_ignite_nearby_braziers(s_range)
 	var weapon: Dictionary = weapons[active_weapon_idx]
+	_hit_training_dummies(s_range, int(round((weapon["base_damage"] + heirloom_bonus_dmg) * float(def["power_ratio"]) * rank_bonus)))
 	if bool(def.get("is_aoe", false)):
 		for enemy in get_tree().get_nodes_in_group("enemies"):
-			if enemy.is_dead:
+			if enemy.is_dead or not enemy.is_visible_in_tree():
 				continue
 			if global_position.distance_to(enemy.global_position) <= s_range:
-				_deal_hit_to_enemy(enemy, weapon["base_damage"], float(def["power_ratio"]) * rank_bonus, def["damage_type"], float(def["stagger"]), weapon["life_drain_pct"])
+				_deal_hit_to_enemy(enemy, weapon["base_damage"] + heirloom_bonus_dmg, float(def["power_ratio"]) * rank_bonus, def["damage_type"], float(def["stagger"]), weapon["life_drain_pct"])
 	else:
 		var target := _find_nearest_enemy(s_range)
 		if target != null:
-			_deal_hit_to_enemy(target, weapon["base_damage"], float(def["power_ratio"]) * rank_bonus, def["damage_type"], float(def["stagger"]), weapon["life_drain_pct"])
+			_deal_hit_to_enemy(target, weapon["base_damage"] + heirloom_bonus_dmg, float(def["power_ratio"]) * rank_bonus, def["damage_type"], float(def["stagger"]), weapon["life_drain_pct"])
 	impact_feel.emit(0.28, 0.035, 0.05)
 	_emit_hud()
 
@@ -442,13 +459,19 @@ func _perform_takedown(target: Node3D) -> void:
 
 func _smash_nearby_breakables(radius: float) -> void:
 	for b in get_tree().get_nodes_in_group("breakables"):
-		if is_instance_valid(b) and not bool(b.get("is_broken")) and global_position.distance_to(b.global_position) <= radius:
+		if is_instance_valid(b) and b.is_visible_in_tree() and not bool(b.get("is_broken")) and global_position.distance_to(b.global_position) <= radius:
 			b.smash()
+
+
+func _ignite_nearby_braziers(radius: float) -> void:
+	for br in get_tree().get_nodes_in_group("braziers"):
+		if is_instance_valid(br) and br.is_visible_in_tree() and br.can_interact() and global_position.distance_to(br.global_position) <= radius:
+			br.light_now(false)
 
 
 func _hit_training_dummies(radius: float, dmg: int) -> void:
 	for d in get_tree().get_nodes_in_group("training_dummies"):
-		if is_instance_valid(d) and global_position.distance_to(d.global_position) <= radius:
+		if is_instance_valid(d) and d.is_visible_in_tree() and global_position.distance_to(d.global_position) <= radius:
 			d.take_training_hit(dmg)
 			play_sfx.emit("hit_light")
 			spawn_floating_text.emit(d.global_position + Vector3(0, 1.8, 0), str(dmg), Color(1.0, 0.92, 0.52), false)
@@ -519,7 +542,7 @@ func _find_nearest_enemy(max_dist: float) -> Node3D:
 	var best: Node3D = null
 	var best_d := max_dist
 	for node in get_tree().get_nodes_in_group("enemies"):
-		if node.is_dead:
+		if node.is_dead or not node.is_visible_in_tree():
 			continue
 		var d := global_position.distance_to(node.global_position)
 		if d <= best_d:
@@ -535,7 +558,7 @@ func _refresh_contextual_targets() -> void:
 	if next_td == null:
 		var best_d := 3.4
 		for prop in get_tree().get_nodes_in_group("interactables"):
-			if not prop.can_interact():
+			if not prop.is_visible_in_tree() or not prop.can_interact():
 				continue
 			var d := global_position.distance_to(prop.global_position)
 			if d <= best_d:

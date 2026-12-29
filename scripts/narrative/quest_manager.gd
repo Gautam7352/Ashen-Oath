@@ -22,6 +22,12 @@ var opened_gates: Array[String] = []
 var opened_chests: Array[String] = []
 var broken_walls: Array[String] = []
 var cleared_shrines: Array[String] = []
+var aligned_mirrors: Array[String] = []
+var visited_zones: Array[String] = ["sanctuary", "courtyard", "swamp"]
+var boss_ch2_slain: bool = false
+var boss_ch3_slain: bool = false
+var boss_ch4_slain: bool = false
+var boss_ch5_slain: bool = false
 var mirrors_aligned: int = 0
 var ending_choice: String = "" # "", "reforge", "shatter"
 var ng_plus_level: int = 0
@@ -79,9 +85,42 @@ func mark_id_once(arr: Array[String], id_val: String) -> bool:
 	return true
 
 
-func get_tracker_text() -> String:
+func mark_zone_visited(zone_id: String) -> void:
+	if not visited_zones.has(zone_id):
+		visited_zones.append(zone_id)
+		state_changed.emit()
+
+
+func get_tracker_text(current_zone: String = "") -> String:
+	if boss_ch5_slain or ending_choice != "":
+		return "Campaign Complete! (%s • NG+%d)" % [ending_choice.capitalize(), ng_plus_level]
+	if current_zone in ["swamp", "abbey", "bell_tower"]:
+		if boss_ch2_slain:
+			return "Ch.2 Complete! Sail to Sunken Cove (Shards: %d/5)" % sunbell_shards
+		if not has_key("abbey_key") and not opened_gates.has("abbey_gate"):
+			return "• Ch.2: Defeat Swamp Hag (Abbey Key)\n• Shards: %d/5" % sunbell_shards
+		if not opened_gates.has("abbey_gate"):
+			return "• Ch.2: Unlock Blighted Abbey Gate\n• Shards: %d/5" % sunbell_shards
+		return "• Ch.2: Cross Cloister & slay Brood Matriarch\n• Shards: %d/5" % sunbell_shards
+	if current_zone == "cove":
+		if boss_ch3_slain:
+			return "Ch.3 Complete! Proceed to Vaelor's Lab (Shards: %d/5)" % sunbell_shards
+		return "• Ch.3: Defeat Captain Dreadhollow\n• Shards: %d/5" % sunbell_shards
+	if current_zone == "lab":
+		if boss_ch4_slain:
+			return "Ch.4 Complete! Enter Shattered Wastes (Shards: %d/5)" % sunbell_shards
+		var m_txt := "• Puzzle: Align Mirrors (%d/2)" % mini(2, mirrors_aligned)
+		return "• Ch.4: Confront Lord Malcor Vaelor\n%s" % m_txt
+	if current_zone in ["wastes", "choir_core"]:
+		return "• Ch.5: Cross Path of Fire & defeat Hollow Sovereign\n• Shards: %d/5" % sunbell_shards
 	if boss_ch1_slain:
-		return "Ch.1 Complete! (Sunbell Shards: %d/5)" % sunbell_shards
+		if not boss_ch2_slain:
+			return "• Next: Blighted Abbey & Mire (Ch.2)\n• Shards: %d/5" % sunbell_shards
+		if not boss_ch3_slain:
+			return "• Next: Sunken Cove (Ch.3)\n• Shards: %d/5" % sunbell_shards
+		if not boss_ch4_slain:
+			return "• Next: Vaelor's Lab (Ch.4)\n• Shards: %d/5" % sunbell_shards
+		return "• Finale: Hollow Choir Core (Ch.5)\n• Shards: %d/5" % sunbell_shards
 	var lines: Array[String] = []
 	if not has_key("chapel_key") and not opened_gates.has("crypt_gate"):
 		lines.append("• Main: Defeat Bell-Keeper (Chapel Key)")
@@ -117,6 +156,12 @@ func to_dict() -> Dictionary:
 		"opened_chests": opened_chests.duplicate(),
 		"broken_walls": broken_walls.duplicate(),
 		"cleared_shrines": cleared_shrines.duplicate(),
+		"aligned_mirrors": aligned_mirrors.duplicate(),
+		"visited_zones": visited_zones.duplicate(),
+		"boss_ch2_slain": boss_ch2_slain,
+		"boss_ch3_slain": boss_ch3_slain,
+		"boss_ch4_slain": boss_ch4_slain,
+		"boss_ch5_slain": boss_ch5_slain,
 		"mirrors_aligned": mirrors_aligned,
 		"ending_choice": ending_choice,
 		"ng_plus_level": ng_plus_level,
@@ -151,6 +196,16 @@ func from_dict(d: Dictionary) -> void:
 	for w in d.get("broken_walls", []): broken_walls.append(String(w))
 	cleared_shrines.clear()
 	for s in d.get("cleared_shrines", []): cleared_shrines.append(String(s))
+	aligned_mirrors.clear()
+	for m in d.get("aligned_mirrors", []): aligned_mirrors.append(String(m))
+	visited_zones.clear()
+	for z in d.get("visited_zones", ["sanctuary", "courtyard", "swamp"]): visited_zones.append(String(z))
+	if not visited_zones.has("sanctuary"): visited_zones.append("sanctuary")
+	if not visited_zones.has("courtyard"): visited_zones.append("courtyard")
+	boss_ch2_slain = bool(d.get("boss_ch2_slain", false))
+	boss_ch3_slain = bool(d.get("boss_ch3_slain", false))
+	boss_ch4_slain = bool(d.get("boss_ch4_slain", false))
+	boss_ch5_slain = bool(d.get("boss_ch5_slain", false))
 	mirrors_aligned = int(d.get("mirrors_aligned", 0))
 	ending_choice = String(d.get("ending_choice", ""))
 	ng_plus_level = int(d.get("ng_plus_level", 0))

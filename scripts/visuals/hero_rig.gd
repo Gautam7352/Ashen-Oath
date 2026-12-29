@@ -50,6 +50,7 @@ func build_archetype(arch: String) -> void:
 		add_child(_model_root)
 		_anim = _model_root.find_child("AnimationPlayer", true, false)
 		_skeleton = _model_root.find_child("Skeleton3D", true, false)
+		_clean_extra_gear(_model_root)
 		_setup_ethereal_weapon_attachment()
 		_play_clip("Idle", 0.0, true)
 
@@ -60,6 +61,14 @@ func build_archetype(arch: String) -> void:
 	_aura_ring = FXFactoryScript.make_ground_ring(0.76, ring_col)
 	add_child(_aura_ring)
 	set_weapon_visual(weapon_visual)
+
+
+func _clean_extra_gear(root: Node) -> void:
+	# KayKit ships alternate swords & shields visible together by default!
+	var hide_names := ["2H_Sword", "1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "Round_Shield"]
+	for n in root.find_children("*", "Node3D", true, false):
+		if n.name in hide_names:
+			n.visible = false
 
 
 func _setup_ethereal_weapon_attachment() -> void:
@@ -95,6 +104,10 @@ func set_weapon_visual(dmg_type: String) -> void:
 	var is_eth := (dmg_type == "ethereal")
 	if _eth_blade:
 		_eth_blade.visible = is_eth
+	if _model_root:
+		var steel_sword := _model_root.find_child("1H_Sword", true, false)
+		if steel_sword is Node3D:
+			steel_sword.visible = not is_eth
 	if _aura_ring and _aura_ring.material_override is StandardMaterial3D:
 		var m: StandardMaterial3D = _aura_ring.material_override
 		var col := Color(0.74, 0.36, 1.0, 0.72) if is_eth else Color(0.95, 0.78, 0.30, 0.52)

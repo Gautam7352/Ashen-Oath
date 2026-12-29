@@ -28,17 +28,21 @@ func setup(cid: String, gold_tier: bool, yaw_deg: float = 0.0) -> void:
 
 	_beacon = MeshInstance3D.new()
 	var cm := CylinderMesh.new()
-	cm.top_radius = 0.14
-	cm.bottom_radius = 0.36
-	cm.height = 3.2
+	cm.top_radius = 0.08
+	cm.bottom_radius = 0.42
+	cm.height = 2.8
 	_beacon.mesh = cm
 	var bm := StandardMaterial3D.new()
-	var col := Color(1.0, 0.84, 0.24, 0.26) if gold_tier else Color(0.75, 0.72, 0.95, 0.20)
+	var col := Color(1.0, 0.84, 0.24, 0.14) if gold_tier else Color(0.72, 0.72, 0.98, 0.12)
 	bm.albedo_color = col
+	bm.emission_enabled = true
+	bm.emission = Color(col.r, col.g, col.b)
+	bm.emission_energy_multiplier = 0.85
+	bm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_beacon.material_override = bm
-	_beacon.position = Vector3(0, 1.6, 0)
+	_beacon.position = Vector3(0, 1.5, 0)
 	add_child(_beacon)
 
 

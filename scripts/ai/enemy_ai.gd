@@ -7,7 +7,7 @@ extends CharacterBody3D
 signal died(enemy_node: Node3D, was_takedown: bool)
 signal hp_changed(enemy_node: Node3D, current_hp: int, max_hp: int)
 signal boss_phase_changed(enemy_name: String, phase: int)
-signal summon_requested(pos: Vector3, rig_k: String)
+signal summon_requested(pos: Vector3, rig_k: String, owner_zone: String)
 
 const EnemyRigScript := preload("res://scripts/visuals/enemy_rig.gd")
 const SlashVFXScript := preload("res://scripts/visuals/slash_vfx.gd")
@@ -134,8 +134,8 @@ func apply_damage(amount: int, stagger_dmg: float, from_pos: Vector3 = Vector3.Z
 		boss_phase = 2
 		if _rig: _rig.set_phase_2(true)
 		SlashVFXScript.spawn_slash_arc(get_parent(), global_position, 0.0, Color(1.0, 0.16, 0.22), 5.6, true)
-		summon_requested.emit(global_position + Vector3(-4.0, 0, 1.5), "wraith")
-		summon_requested.emit(global_position + Vector3(4.0, 0, 1.5), "wraith")
+		summon_requested.emit(global_position + Vector3(-4.0, 0, 1.5), "wraith", zone_id)
+		summon_requested.emit(global_position + Vector3(4.0, 0, 1.5), "wraith", zone_id)
 		boss_phase_changed.emit(enemy_name, 2)
 	elif is_boss and boss_phase == 2 and current_hp > 0 and current_hp <= int(max_hp * 0.28):
 		boss_phase = 3
@@ -190,7 +190,8 @@ func _physics_process(delta: float) -> void:
 			if _rig: _rig.set_state("windup", 0.0)
 			if _telegraph_ring:
 				var pulse := 0.88 + 0.12 * sin(Time.get_ticks_msec() * 0.03)
-				var r := (attack_range * 1.48 if (is_boss and boss_phase == 2) else attack_range) * pulse
+				var base_r := 1.45 if is_ranged else (attack_range * 1.48 if (is_boss and boss_phase == 2) else attack_range)
+				var r := base_r * pulse
 				_telegraph_ring.scale = Vector3(r, 1.0, r)
 			if _state_timer <= 0.0: _execute_attack()
 		"recover":
@@ -221,7 +222,7 @@ func _start_windup() -> void:
 	_state_timer = attack_windup * (0.80 if (is_boss and boss_phase == 2) else 1.0)
 	if _telegraph_ring:
 		_telegraph_ring.visible = true
-		var r := attack_range * (1.48 if (is_boss and boss_phase == 2) else 1.0)
+		var r := 1.45 if is_ranged else attack_range * (1.48 if (is_boss and boss_phase == 2) else 1.0)
 		_telegraph_ring.scale = Vector3(r, 1.0, r)
 
 
@@ -261,17 +262,49 @@ func _cancel_telegraph() -> void:
 
 func _build_telegraph_decal() -> void:
 	_telegraph_ring = MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 1.0
-	cyl.bottom_radius = 1.0
-	cyl.height = 0.04
-	cyl.radial_segments = 28
-	_telegraph_ring.mesh = cyl
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.98, 0.16, 0.22, 0.40)
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_telegraph_ring.material_override = mat
+	if is_ranged:
+		# Subtle foot charge glow instead of a giant 19m solid red disk!
+		var torus := TorusMesh.new()
+		torus.inner_radius = 0.78
+		torus.outer_radius = 1.0
+		torus.rings = 24
+		_telegraph_ring.mesh = torus
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(1.0, 0.48, 0.16, 0.75)
+		mat.emission_enabled = true
+		mat.emission = Color(1.0, 0.42, 0.12)
+		mat.emission_energy_multiplier = 1.8
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_telegraph_ring.material_override = mat
+	else:
+		# Soft translucent interior + crisp crimson rim ring for melee/boss slams
+		var rim := MeshInstance3D.new()
+		var torus := TorusMesh.new()
+		torus.inner_radius = 0.90
+		torus.outer_radius = 1.0
+		torus.rings = 32
+		rim.mesh = torus
+		var rmat := StandardMaterial3D.new()
+		rmat.albedo_color = Color(1.0, 0.20, 0.24, 0.80)
+		rmat.emission_enabled = true
+		rmat.emission = Color(1.0, 0.16, 0.20)
+		rmat.emission_energy_multiplier = 1.5
+		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		rim.material_override = rmat
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 1.0
+		cyl.bottom_radius = 1.0
+		cyl.height = 0.03
+		cyl.radial_segments = 32
+		_telegraph_ring.mesh = cyl
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.95, 0.12, 0.18, 0.24)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_telegraph_ring.material_override = mat
+		_telegraph_ring.add_child(rim)
 	_telegraph_ring.position = Vector3(0, -0.95 if not is_boss else -1.45, 0)
 	_telegraph_ring.visible = false
 	add_child(_telegraph_ring)
