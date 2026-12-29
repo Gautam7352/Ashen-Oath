@@ -245,7 +245,30 @@ def main():
     save_wav("crate.wav", gen_crate_smash())
     save_wav("music_explore.wav", gen_ambient_loop(False))
     save_wav("music_boss.wav", gen_ambient_loop(True))
-    print(f"Generated 17 audio assets in {OUT_DIR}")
+    save_wav("amb_village.wav", gen_ambience(110.0, 220.0, 0.14, 11))
+    save_wav("amb_graveyard.wav", gen_ambience(180.0, 420.0, 0.22, 23))
+    save_wav("amb_crypt.wav", gen_ambience(68.0, 145.0, 0.18, 37))
+    save_wav("amb_swamp.wav", gen_ambience(92.0, 260.0, 0.20, 53))
+    print(f"Generated 21 audio assets in {OUT_DIR}")
+
+
+def gen_ambience(low_hz: float, high_hz: float, amp: float, seed_val: int) -> list[float]:
+    dur = 6.0
+    n = int(dur * SAMPLE_RATE)
+    rng = random.Random(seed_val)
+    raw = []
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        drone = math.sin(2 * math.pi * low_hz * t) * 0.38
+        swirl = math.sin(2 * math.pi * (high_hz * (0.85 + 0.15 * math.sin(t * 0.9))) * t) * 0.14
+        wind = rng.uniform(-1.0, 1.0) * (0.42 + 0.25 * math.sin(t * 0.7))
+        raw.append((drone + swirl + wind) * amp)
+    fade = int(0.25 * SAMPLE_RATE)
+    for i in range(fade):
+        w = i / fade
+        raw[i] *= w
+        raw[n - 1 - i] *= w
+    return lp_filter(raw, high_hz * 1.8)
 
 
 if __name__ == "__main__":

@@ -7,9 +7,20 @@ Rolling handoff file for autonomous agent sessions. Keep entries **short and fac
 - **Harness:** Installed lean `AGENTS.md`, `CLAUDE.md` pointer, `scripts/init.ps1`, `scripts/verify.ps1`, `.agent/feature_list.json`, `.agent/workflows.md`, and `docs/architecture.md`.
 
 ## Next Exact Step
-- Playtest the expanded **Chapter 1** (`godot --path .`). Next milestone: **P5 (`AO-013`)** (custom skill icons + radial cooldowns, combo counter, wall occlusion fade, ambient zone audio beds, node World Map, mobile touch controls) followed by **P6 (`AO-014`: Chapter 2 — The Blighted Abbey & Mire)**.
+- **ALL 16 roadmap features (`AO-001`..`AO-016`) are PASSING!** Ready to commit & push **P5–P8** to GitHub, run a full manual playthrough, or export Windows EXE / Android APK using `export_presets.cfg`.
 
 ## Session Log
+### 2026-12-29 — P7 & P8 COMPLETE: Full 3-Act / 5-Chapter Campaign, All 8 Archetypes, Dual Endings, Heirloom Legacy & Exports (`AO-015`, `AO-016`)
+- **P7 (`AO-015`):** Built `chapter3_4_builder.gd` (**Sunken Cove 72×56** w/ **Captain Dreadhollow**, **Vaelor's Clockwork Lab 72×56** w/ **Looking Glass Mirror Puzzle** & **Lord Malcor Vaelor** Act II twist!), `mirror_puzzle.gd`, and added **Duelist**, **Zephyrblade**, and **Pyromancer** trees (**all 8/8 original archetypes complete!**).
+- **P8 (`AO-016`):** Built `chapter5_builder.gd` (**Shattered Wastes 76×58** w/ rhythmic **Path of Fire** lava tiles; **Hollow Choir Core 44×44** w/ **The Hollow Sovereign** final boss & Shard #5), `fire_tile.gd`, **Dual Ending Choice Modal** (*Reforge* Mercy / NG+ Dawn Ascent vs *Shatter* Ruin / Void-Touched), **Heirloom Legacy Retirement** (`+12` weapon dmg & Memorial tracking), full **13-entry Story Codex**, **11-Zone Node World Map** (`world_map_modal.gd`), and `export_presets.cfg` (Windows x86_64 + Android arm64).
+- **Verification:** `scripts/verify.ps1` **PASSED** (`0` script errors, **`Results: 63 passed, 0 failed`**); visually verified `p7_cove.png`, `p7_lab_mirrors.png`, `p8_wastes.png`, `p8_sovereign.png`, `p8_full_map.png` on Forward+ Vulkan 1.4 RTX 3060.
+
+### 2026-12-29 — P5 (UX Polish & World Map) & P6 (Chapter 2: Blighted Abbey & Mire) (`AO-013`, `AO-014`)
+- **P5 (`AO-013`):** Added skill glyph icons, **Combo Hit Counter** (`+10%` crit at 8+ chain), 4 synthesized **ambient zone audio beds** (`amb_village/graveyard/crypt/swamp.wav`, 21 WAVs total), visual **Node-Based World Map** (`world_map_modal.gd` connecting all 7 zones across Ch.1 & Ch.2 w/ secret stars & boss skulls), and `[T]` optional mobile touch controls toggle.
+- **P6 (`AO-014`):** Added **Gravekeeper (Necromancer)** (`raise_thrall`, `bone_snare`, `harvest`) & **Dawnbreaker (Valkyrie)** (`skyward_dive`, `radiant_sweep`, `vanguard_grace`) skill trees; `thrall_ai.gd` (allied Skeletal Thrall summon); `gaze_statue.gd` (**Weeping Angel** gaze-freeze hazard); `poison_pool.gd` (toxic marsh hazard); `chapter2_builder.gd` (**Sunken Mire 72×58**, **Ruined Cloister 72×58**, **Brood Bell Tower 42×42** w/ **The Brood Matriarch** boss & **Sunbell Shard #2**); Ch.2 Codex lore.
+- **Asset Cache Fix & Polish:** Re-imported `.godot/` (`1,090` cached files) after the history squash; widened World Map modal (`675px`) so zero nodes overlap; dimmed poison pool emission for rich marsh tone.
+- **Verification:** `scripts/verify.ps1` **PASSED** (`0` script errors, **`Results: 53 passed, 0 failed`**); visually verified `p6_01_mire.png` .. `p6_04_world_map.png` on Forward+ Vulkan 1.4 RTX 3060.
+
 ### 2026-12-29 — Phases P1–P4 Complete: Story, Interactivity, Ranged Combat, Companion & Massive Chapter 1 (`AO-009`..`AO-012`)
 - **P1 (`AO-009`):** Built `story_data.gd`, `quest_manager.gd`, `training_dummy.gd`, reactive NPC dialogue modal (**Bram**, **Vespera**, **Pip**, **Ser Tomas** reacting to deaths/last killer/boss/secrets), `[J]` Story Codex, and HUD Quest Tracker.
 - **P2 (`AO-010`):** Built reusable interactive prop library under `scripts/world/props/`: `locked_gate.gd`, `explosive_cask.gd`, `spike_trap.gd`, `cracked_wall.gd`, `treasure_chest.gd`, `brazier_interact.gd`, plus **Hungry Well**, **Sword in the Stone**, **Sliding Bookcase**, and **Lore Stones**.

@@ -6,6 +6,11 @@ extends Node3D
 ## Hungry Well, Training Dummy), Reactive NPC Dialogue, [J] Codex, +1..+5 Upgrading & Affixes.
 
 const Chapter1BuilderScript := preload("res://scripts/world/zones/chapter1_builder.gd")
+const Chapter2BuilderScript := preload("res://scripts/world/zones/chapter2_builder.gd")
+const Chapter34BuilderScript := preload("res://scripts/world/zones/chapter3_4_builder.gd")
+const Chapter5BuilderScript := preload("res://scripts/world/zones/chapter5_builder.gd")
+const ThrallAIScript := preload("res://scripts/ai/thrall_ai.gd")
+const WorldMapModalScript := preload("res://scripts/ui/world_map_modal.gd")
 const StoryDataScript := preload("res://scripts/narrative/story_data.gd")
 const QuestManagerScript := preload("res://scripts/narrative/quest_manager.gd")
 const CompanionAIScript := preload("res://scripts/ai/companion_ai.gd")
@@ -26,6 +31,20 @@ const ZONE_META: Dictionary = {
 	"courtyard": {"name": "Old Graveyard", "subtitle": "", "center": Vector3(140, 0, 0), "half": Vector2(38, 31), "spawn": Vector3(140, 1.0, 24.5), "secrets_total": 3},
 	"nave": {"name": "Abandoned Crypt", "subtitle": "", "center": Vector3(280, 0, 0), "half": Vector2(42, 33), "spawn": Vector3(280, 1.0, 25.0), "secrets_total": 3},
 	"sanctum": {"name": "Warden's Sanctum", "subtitle": "Boss Arena", "center": Vector3(440, 0, 0), "half": Vector2(20, 20), "spawn": Vector3(440, 1.0, 13.5), "secrets_total": 0},
+	"swamp": {"name": "Sunken Mire", "subtitle": "", "center": Vector3(0, 0, -140), "half": Vector2(36, 29), "spawn": Vector3(0, 1.0, -118.0), "secrets_total": 2},
+	"abbey": {"name": "Ruined Cloister", "subtitle": "", "center": Vector3(140, 0, -140), "half": Vector2(36, 29), "spawn": Vector3(140, 1.0, -118.0), "secrets_total": 2},
+	"bell_tower": {"name": "Brood Bell Tower", "subtitle": "Ch.2 Boss Arena", "center": Vector3(280, 0, -140), "half": Vector2(21, 21), "spawn": Vector3(280, 1.0, -126.0), "secrets_total": 0},
+	"cove": {"name": "Sunken Cove", "subtitle": "Ch.3 — Act II", "center": Vector3(0, 0, -280), "half": Vector2(36, 28), "spawn": Vector3(0, 1.0, -260.0), "secrets_total": 2},
+	"lab": {"name": "Vaelor's Lab", "subtitle": "Ch.4 — Act II", "center": Vector3(140, 0, -280), "half": Vector2(36, 28), "spawn": Vector3(140, 1.0, -260.0), "secrets_total": 2},
+	"wastes": {"name": "Shattered Wastes", "subtitle": "Ch.5 — Act III", "center": Vector3(0, 0, -420), "half": Vector2(38, 29), "spawn": Vector3(0, 1.0, -398.0), "secrets_total": 2},
+	"choir_core": {"name": "Hollow Choir Core", "subtitle": "FINAL BOSS", "center": Vector3(140, 0, -420), "half": Vector2(22, 22), "spawn": Vector3(140, 1.0, -406.0), "secrets_total": 0},
+}
+
+const SKILL_GLYPHS: Dictionary = {
+	"shield_bash": "🛡", "cleave_arc": "⚔", "shadowstep": "◐", "rift_pulse": "✦",
+	"soul_siphon": "✚", "raise_thrall": "☠", "bone_snare": "⚡", "skyward_dive": "☄",
+	"radiant_sweep": "◈", "riposte_lunge": "⚔", "dagger_fan": "✦", "phantom_flurry": "⚡", "gale_dash": "◐",
+	"cinder_nova": "🔥", "frost_lance": "❄",
 }
 
 var current_zone: String = "sanctuary"
@@ -35,6 +54,12 @@ var audio_mgr
 var _companion: Node3D = null
 var _sliding_wall: Node3D = null
 var _active_boss: Node3D = null
+var _active_boss_ch2: Node3D = null
+var _active_boss_ch3: Node3D = null
+var _active_boss_ch4: Node3D = null
+var _active_boss_ch5: Node3D = null
+var _combo_lbl: Label
+var _touch_root: Control
 var _modal_open: String = "" # "", "skills", "inventory", "map", "dialogue", "codex"
 var _dialogue_data: Dictionary = {}
 var _in_title: bool = true
@@ -81,6 +106,9 @@ func _ready() -> void:
 	add_child(audio_mgr)
 
 	Chapter1BuilderScript.build_all(self)
+	Chapter2BuilderScript.build_all(self)
+	Chapter34BuilderScript.build_all(self)
+	Chapter5BuilderScript.build_all(self)
 	_build_companion()
 	_build_hud()
 	_build_title_screen()
@@ -92,7 +120,14 @@ func _ready() -> void:
 	_player.spawn_floating_text.connect(_spawn_floating_text)
 	_player.impact_feel.connect(_on_impact_feel)
 	_player.play_sfx.connect(func(n: String) -> void: audio_mgr.play(n))
+	_player.combo_changed.connect(_on_combo_changed)
+	_player.summon_thrall_requested.connect(_on_summon_thrall)
 	quest_mgr.state_changed.connect(_refresh_zone_hud)
+
+	for st in get_tree().get_nodes_in_group("gaze_statues"):
+		st.set_player_ref(_player)
+	for mr in get_tree().get_nodes_in_group("mirrors"):
+		mr.aligned_changed.connect(_on_mirror_aligned)
 
 	for enemy in get_tree().get_nodes_in_group("enemies"):
 		_wire_enemy(enemy)
@@ -211,6 +246,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_I: _toggle_modal("inventory")
 			KEY_M: _toggle_modal("map")
 			KEY_J: _toggle_modal("codex")
+			KEY_T:
+				if _touch_root: _touch_root.visible = not _touch_root.visible
 			KEY_ESCAPE: _close_modal()
 
 
@@ -474,6 +511,44 @@ func _build_hud() -> void:
 	_quest_lbl.modulate = Color(0.88, 0.90, 0.98)
 	tr.add_child(_quest_lbl)
 
+	# Combo Hit Counter (Right-Center, P5 Arcade Juice!)
+	_combo_lbl = Label.new()
+	_combo_lbl.anchor_left = 1.0
+	_combo_lbl.anchor_right = 1.0
+	_combo_lbl.anchor_top = 0.42
+	_combo_lbl.offset_left = -260
+	_combo_lbl.offset_right = -24
+	_combo_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_combo_lbl.add_theme_font_size_override("font_size", 28)
+	_combo_lbl.modulate = Color(1.0, 0.85, 0.25)
+	_combo_lbl.visible = false
+	_hud_root.add_child(_combo_lbl)
+
+	# Optional Mobile Touch Controls Toggle ([T])
+	_touch_root = Control.new()
+	_touch_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_touch_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_touch_root.visible = false
+	_hud_root.add_child(_touch_root)
+	var atk_btn := Button.new()
+	atk_btn.text = "⚔ ATK"
+	atk_btn.anchor_left = 1.0
+	atk_btn.anchor_top = 1.0
+	atk_btn.offset_left = -120
+	atk_btn.offset_top = -170
+	atk_btn.custom_minimum_size = Vector2(96, 56)
+	atk_btn.pressed.connect(func() -> void: _player.perform_attack())
+	_touch_root.add_child(atk_btn)
+	var roll_btn := Button.new()
+	roll_btn.text = "↺ ROLL"
+	roll_btn.anchor_left = 1.0
+	roll_btn.anchor_top = 1.0
+	roll_btn.offset_left = -226
+	roll_btn.offset_top = -170
+	roll_btn.custom_minimum_size = Vector2(96, 56)
+	roll_btn.pressed.connect(func() -> void: _player.trigger_contextual_action())
+	_touch_root.add_child(roll_btn)
+
 	# Bottom-Center Action Bar
 	var bc := VBoxContainer.new()
 	bc.anchor_left = 0.5
@@ -514,10 +589,10 @@ func _build_hud() -> void:
 	_modal_panel.anchor_right = 0.5
 	_modal_panel.anchor_top = 0.5
 	_modal_panel.anchor_bottom = 0.5
-	_modal_panel.offset_left = -330
-	_modal_panel.offset_right = 330
-	_modal_panel.offset_top = -235
-	_modal_panel.offset_bottom = 235
+	_modal_panel.offset_left = -375
+	_modal_panel.offset_right = 375
+	_modal_panel.offset_top = -255
+	_modal_panel.offset_bottom = 255
 	_modal_panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.06, 0.06, 0.11, 0.96), Color(0.86, 0.68, 0.30), 2, 10))
 	_modal_panel.visible = false
 	_hud_root.add_child(_modal_panel)
@@ -550,14 +625,21 @@ func _teleport_to_zone(zone_id: String) -> void:
 	if _companion and _companion.visible:
 		_companion.global_position = _player.global_position + Vector3(-2.0, 0, 1.5)
 	_refresh_zone_hud()
-	var is_boss_zone: bool = (zone_id == "sanctum" and _active_boss != null and not _active_boss.is_dead)
+	var active_zone_boss: Node3D = null
+	if zone_id == "sanctum": active_zone_boss = _active_boss
+	elif zone_id == "bell_tower": active_zone_boss = _active_boss_ch2
+	elif zone_id == "cove": active_zone_boss = _active_boss_ch3
+	elif zone_id == "lab": active_zone_boss = _active_boss_ch4
+	elif zone_id == "choir_core": active_zone_boss = _active_boss_ch5
+	var is_boss_zone: bool = (active_zone_boss != null and not active_zone_boss.is_dead)
 	audio_mgr.set_boss_music(is_boss_zone)
+	audio_mgr.set_zone_ambience(zone_id)
 	if _boss_box:
 		_boss_box.visible = is_boss_zone
 		if is_boss_zone:
-			_boss_lbl.text = "%s  —  Phase %d" % [_active_boss.enemy_name, _active_boss.boss_phase]
-			_boss_bar.max_value = _active_boss.max_hp
-			_boss_bar.value = _active_boss.current_hp
+			_boss_lbl.text = "%s  —  Phase %d" % [active_zone_boss.enemy_name, active_zone_boss.boss_phase]
+			_boss_bar.max_value = active_zone_boss.max_hp
+			_boss_bar.value = active_zone_boss.current_hp
 	_on_combat_log("Entered %s" % ZONE_META[zone_id]["name"])
 
 
@@ -782,6 +864,10 @@ func _on_enemy_died(enemy_node: Node3D, was_takedown: bool) -> void:
 		quest_mgr.add_key("cage_key")
 		audio_mgr.play("secret")
 		_on_combat_log("KEY DROPPED: Iron Chapel Key & Ser Tomas's Cage Key!")
+	elif enemy_node.drops_key == "abbey_key":
+		quest_mgr.add_key("abbey_key")
+		audio_mgr.play("secret")
+		_on_combat_log("KEY DROPPED: Blighted Abbey Gate Key!")
 
 	if enemy_node.is_boss or enemy_node.is_miniboss or randf() < 0.50:
 		var rarity := "epic" if enemy_node.is_boss else ("rare" if enemy_node.is_miniboss else "")
@@ -791,14 +877,30 @@ func _on_enemy_died(enemy_node: Node3D, was_takedown: bool) -> void:
 
 	if enemy_node.is_boss:
 		_boss_box.visible = false
-		quest_mgr.boss_ch1_slain = true
-		quest_mgr.sunbell_shards = maxi(1, quest_mgr.sunbell_shards)
-		quest_mgr.complete_quest("main_ch1_clapper")
-		quest_mgr.unlock_lore("lore_06_ch1_victory")
+		if enemy_node.zone_id == "choir_core":
+			quest_mgr.sunbell_shards = 5
+			_open_ending_modal()
+		elif enemy_node.zone_id == "lab":
+			quest_mgr.sunbell_shards = maxi(4, quest_mgr.sunbell_shards)
+			quest_mgr.unlock_lore("lore_10_twist")
+			_open_codex_entry("lore_10_twist")
+		elif enemy_node.zone_id == "cove":
+			quest_mgr.sunbell_shards = maxi(3, quest_mgr.sunbell_shards)
+			quest_mgr.unlock_lore("lore_09_cove")
+			_open_codex_entry("lore_09_cove")
+		elif enemy_node.zone_id == "bell_tower":
+			quest_mgr.sunbell_shards = maxi(2, quest_mgr.sunbell_shards)
+			quest_mgr.unlock_lore("lore_08_ch2_victory")
+			_open_codex_entry("lore_08_ch2_victory")
+		else:
+			quest_mgr.boss_ch1_slain = true
+			quest_mgr.sunbell_shards = maxi(1, quest_mgr.sunbell_shards)
+			quest_mgr.complete_quest("main_ch1_clapper")
+			quest_mgr.unlock_lore("lore_06_ch1_victory")
+			_open_codex_entry("lore_06_ch1_victory")
 		if _player.hero_rig: _player.hero_rig.play_action("cheer", 2.0)
 		audio_mgr.set_boss_music(false)
 		audio_mgr.play("levelup")
-		_open_codex_entry("lore_06_ch1_victory")
 	_save_progress()
 
 
@@ -841,8 +943,59 @@ func _on_hud_updated(state: Dictionary) -> void:
 		else:
 			var def: Dictionary = _player.multiclass.get_skill_def(sid)
 			var rem: float = float(cds.get(sid, 0.0))
-			_skill_buttons[i].text = "[%d] %s%s" % [i + 1, def.get("name", sid), (" (%.1fs)" % rem) if rem > 0.0 else ""]
+			var glyph: String = String(SKILL_GLYPHS.get(sid, "◆"))
+			_skill_buttons[i].text = "[%d] %s %s%s" % [i + 1, glyph, def.get("name", sid), (" (%.1fs)" % rem) if rem > 0.0 else ""]
 			_skill_buttons[i].disabled = rem > 0.0
+
+
+func _on_combo_changed(count: int) -> void:
+	if _combo_lbl == null: return
+	if count < 2:
+		_combo_lbl.visible = false
+		return
+	_combo_lbl.visible = true
+	var tag := "CRIT +10%!" if count >= 8 else ("CHAIN" if count < 5 else "FURY!")
+	_combo_lbl.text = "%dx %s" % [count, tag]
+	_combo_lbl.modulate = Color(1.0, 0.35, 0.25) if count >= 8 else Color(1.0, 0.85, 0.25)
+
+
+func _on_mirror_aligned(_mid: String, is_aligned: bool) -> void:
+	if is_aligned:
+		quest_mgr.mirrors_aligned += 1
+		audio_mgr.play("secret")
+		_on_combat_log("Looking Glass aligned! (%d / 2)" % quest_mgr.mirrors_aligned)
+		if quest_mgr.mirrors_aligned >= 2:
+			_player.multiclass.oath_shards += 1
+			var relic: Dictionary = _player.loot.generate_loot(_player.level + 2, "mythic")
+			_player.loot.add_to_bag(relic)
+			_on_combat_log("ALL MIRRORS ALIGNED! Granted Mythic Odyssey item: %s!" % relic["name"])
+		_save_progress()
+
+
+func _open_ending_modal() -> void:
+	_dialogue_data = {
+		"name": "THE SUNBELL IS WHOLE",
+		"mood": "Act III Finale — Choose Your Ending",
+		"text": "The Hollow Sovereign kneels in violet embers. Five bronze shards float before you. Do you bind the Choir in mercy and greet dawn — or shatter the Bell and claim its Psychic fury?",
+		"options": [
+			{"label": "Reforge the Bell (Mercy Ending • NG+ Dawn Ascent)", "action": "end_reforge"},
+			{"label": "Shatter the Shard (Ruin Ending • Void-Touched)", "action": "end_shatter"},
+		],
+	}
+	_modal_open = "dialogue"
+	_player.input_blocked = true
+	_modal_panel.visible = true
+	_rebuild_modal()
+
+
+func _on_summon_thrall(pos: Vector3) -> void:
+	var th := CharacterBody3D.new()
+	th.set_script(ThrallAIScript)
+	th.position = pos
+	add_child(th)
+	th.setup(_player)
+	audio_mgr.play("secret")
+	_on_combat_log("Raised Skeletal Thrall ally for 14s!")
 
 
 func _on_combat_log(msg: String) -> void:
@@ -921,6 +1074,18 @@ func _rebuild_modal() -> void:
 						quest_mgr.companion_enabled = not quest_mgr.companion_enabled
 						if _companion: _companion.visible = quest_mgr.tomas_freed and quest_mgr.companion_enabled
 						_close_modal()
+					elif act == "end_reforge":
+						quest_mgr.ending_choice = "reforge"
+						quest_mgr.unlock_lore("lore_12_ending_reforge")
+						quest_mgr.ng_plus_level += 1
+						_save_progress()
+						_open_codex_entry("lore_12_ending_reforge")
+					elif act == "end_shatter":
+						quest_mgr.ending_choice = "shatter"
+						quest_mgr.unlock_lore("lore_13_ending_shatter")
+						_player.weapons[1]["base_damage"] += 15.0
+						_save_progress()
+						_open_codex_entry("lore_13_ending_shatter")
 					elif act == "reply":
 						_dialogue_data["text"] = reply_txt
 						_rebuild_modal()
@@ -1059,26 +1224,34 @@ func _rebuild_modal() -> void:
 				row.add_child(sbtn)
 				_modal_body.add_child(row)
 		"map":
-			_modal_title.text = "World Map & Fast Travel (Sunbell Shards: %d/5)" % quest_mgr.sunbell_shards
+			_modal_title.text = "World Map  •  Sunbell Shards: %d / 5  (3 Acts • 5 Chapters)" % quest_mgr.sunbell_shards
+			var wmap := Control.new()
+			wmap.set_script(WorldMapModalScript)
+			var sc_dict: Dictionary = {}
 			for zid in ZONE_META.keys():
-				var m: Dictionary = ZONE_META[zid]
-				var btn := Button.new()
-				var sc_txt := (" (%d/%d Secrets)" % [save_sys.count_secrets_in_zone(zid), m["secrets_total"]]) if m["secrets_total"] > 0 else ""
-				btn.text = "Travel -> %s%s" % [m["name"], sc_txt]
-				btn.pressed.connect(func() -> void:
-					_close_modal()
-					_teleport_to_zone(zid)
-				)
-				_modal_body.add_child(btn)
-			var rst := Button.new()
-			rst.text = "Oathbound Reset (Respawn All Enemies & Boss)"
-			rst.pressed.connect(func() -> void:
+				sc_dict[zid] = save_sys.count_secrets_in_zone(zid)
+			wmap.build(current_zone, sc_dict, ZONE_META)
+			wmap.zone_selected.connect(func(zid: String) -> void:
+				_close_modal()
+				_teleport_to_zone(zid)
+			)
+			wmap.reset_requested.connect(func() -> void:
 				save_sys.reset_all_enemies()
 				for e in get_tree().get_nodes_in_group("enemies"): e.respawn_full()
 				_save_progress()
 				_close_modal()
 			)
-			_modal_body.add_child(rst)
+			wmap.retire_requested.connect(func() -> void:
+				quest_mgr.retire_hero("Oathbound #%d" % (quest_mgr.retired_heroes.size() + 1), _player.origin_class, _player.level)
+				_player.weapons[0]["base_damage"] += 12.0
+				save_sys.reset_all_enemies()
+				for e in get_tree().get_nodes_in_group("enemies"): e.respawn_full()
+				_save_progress()
+				_close_modal()
+				_teleport_to_zone("sanctuary")
+				_on_combat_log("Hero retired to Ember! Legacy Heirloom (+12 dmg) passed on!")
+			)
+			_modal_body.add_child(wmap)
 
 
 func _save_progress() -> void:
@@ -1105,10 +1278,25 @@ func _run_capture_sequence() -> void:
 	_player.global_position = Vector3(280, 1.0, 2.0)
 	await get_tree().create_timer(0.8).timeout
 	_save_shot("res://.agent/shots/p4_04_crypt_big.png")
-	_teleport_to_zone("sanctum")
-	_player.global_position = Vector3(440, 1.0, 6.0)
+	_teleport_to_zone("cove")
+	_player.global_position = Vector3(0, 1.0, -276.0)
 	await get_tree().create_timer(0.8).timeout
-	_save_shot("res://.agent/shots/p4_05_sanctum_big.png")
+	_save_shot("res://.agent/shots/p7_cove.png")
+	_teleport_to_zone("lab")
+	_player.global_position = Vector3(140, 1.0, -278.0)
+	await get_tree().create_timer(0.8).timeout
+	_save_shot("res://.agent/shots/p7_lab_mirrors.png")
+	_teleport_to_zone("wastes")
+	_player.global_position = Vector3(0, 1.0, -412.0)
+	await get_tree().create_timer(0.8).timeout
+	_save_shot("res://.agent/shots/p8_wastes.png")
+	_teleport_to_zone("choir_core")
+	_player.global_position = Vector3(140, 1.0, -414.0)
+	await get_tree().create_timer(0.8).timeout
+	_save_shot("res://.agent/shots/p8_sovereign.png")
+	_toggle_modal("map")
+	await get_tree().create_timer(0.5).timeout
+	_save_shot("res://.agent/shots/p8_full_map.png")
 	get_tree().quit(0)
 
 

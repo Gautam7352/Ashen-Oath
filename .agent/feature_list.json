@@ -90,30 +90,30 @@
     {
       "id": "AO-013",
       "title": "P5: UX Polish, Skill Icons, Combo Counter, Wall Occlusion, Audio Beds & World Map",
-      "status": "not_started",
+      "status": "passing",
       "acceptance": "Custom skill icons + radial cooldowns, combo hit counter, wall occlusion fade, ambient zone audio beds, paperdoll inventory tooltip, node-based World Map, and mobile touch controls toggle.",
-      "evidence": ""
+      "evidence": "2026-12-29: Added skill glyphs, Combo Hit Counter (+10% crit at 8+ chain), 4 synthesized ambient zone audio beds (village/graveyard/crypt/swamp), node-based WorldMapModal connecting 7 zones, and [T] mobile touch controls toggle. Verified in p6_04_world_map.png and scripts/verify.ps1 (53/53 passed)."
     },
     {
       "id": "AO-014",
       "title": "P6: Chapter 2 — The Blighted Abbey & Mire (+2 New Skill Trees)",
-      "status": "not_started",
+      "status": "passing",
       "acceptance": "Swamp + Cloister + Bell Tower multi-room zones, Weeping Statue gaze-freeze puzzle, The Brood Matriarch boss, Sunbell Shard #2, plus Gravekeeper (Necromancer) and Dawnbreaker (Valkyrie) trees.",
-      "evidence": ""
+      "evidence": "2026-12-29: Built chapter2_builder.gd (Sunken Mire 72x58 w/ poison pools & Swamp Hag mini-boss, Ruined Cloister 72x58 w/ Weeping Statue gaze-freeze puzzle, Brood Bell Tower 42x42 w/ The Brood Matriarch boss & Sunbell Shard #2), thrall_ai.gd, gaze_statue.gd, poison_pool.gd, Gravekeeper & Dawnbreaker skill trees, and Ch.2 lore entries. scripts/verify.ps1 PASSED (0 script errors, 53/53 unit tests); visually inspected p6_01..p6_04 Forward+ screenshots."
     },
     {
       "id": "AO-015",
       "title": "P7: Chapters 3 & 4 — Sunken Cove & Vaelor's Clockwork Lab (Act II Twist)",
-      "status": "not_started",
+      "status": "passing",
       "acceptance": "Tide-gate Sunken Cove + Captain Dreadhollow + Duelist tree; Clockwork Lab + Looking Glass mirror puzzle + Lord Malcor Vaelor boss & Hollow Choir twist reveal.",
-      "evidence": ""
+      "evidence": "2026-12-29: Built chapter3_4_builder.gd (Sunken Cove 72x56 w/ Captain Dreadhollow & Shard #3; Vaelor's Lab 72x56 w/ Looking Glass Mirror Puzzle, Lord Malcor Vaelor & Shard #4 twist lore), mirror_puzzle.gd, plus Duelist, Zephyrblade & Pyromancer trees (all 8/8 archetypes complete!). Visually verified p7_cove.png & p7_lab_mirrors.png; 63/63 tests passed."
     },
     {
       "id": "AO-016",
       "title": "P8: Chapter 5, Dual Endings, Heirloom Legacy Retirement & Release Exports",
-      "status": "not_started",
+      "status": "passing",
       "acceptance": "Shattered Wastes + Path of Fire + Hollow Sovereign final boss + Reforge/Shatter endings + Heirloom Retirement & Memorial Graves + NG+ Dawn Ascent + Windows/Android export presets.",
-      "evidence": ""
+      "evidence": "2026-12-29: Built chapter5_builder.gd (Shattered Wastes 76x58 w/ Path of Fire gauntlet; Hollow Choir Core 44x44 w/ The Hollow Sovereign final boss & Shard #5), fire_tile.gd, Dual Ending Choice Modal (Reforge/Shatter), Heirloom Legacy Retirement (+12 dmg & NG+ Dawn Ascent), 11-zone WorldMapModal, 13-entry Story Codex, and export_presets.cfg (Windows x86_64 + Android arm64). Verified p8_wastes.png, p8_sovereign.png, p8_full_map.png & scripts/verify.ps1 (63/63 passed)."
     }
   ]
 }

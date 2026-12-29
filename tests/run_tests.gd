@@ -10,6 +10,7 @@ const LootSystemScript := preload("res://scripts/loot/loot_system.gd")
 const SaveSystemScript := preload("res://scripts/core/save_system.gd")
 const QuestManagerScript := preload("res://scripts/narrative/quest_manager.gd")
 const StoryDataScript := preload("res://scripts/narrative/story_data.gd")
+const GazeStatueScript := preload("res://scripts/world/props/gaze_statue.gd")
 
 var _passed: int = 0
 var _failed: int = 0
@@ -28,6 +29,8 @@ func _init() -> void:
 	_test_save_secrets_and_enemy_persistence()
 	_test_quests_lore_and_reactive_dialogue()
 	_test_loot_upgrades_and_affixes()
+	_test_ch2_trees_and_gaze_statue()
+	_test_full_8_trees_endings_and_heirloom()
 
 	print("Results: %d passed, %d failed" % [_passed, _failed])
 	quit(1 if _failed > 0 else 0)
@@ -184,3 +187,35 @@ func _test_loot_upgrades_and_affixes() -> void:
 	_assert_eq(loot.gold, 250, "Gold deducted accurately by 50g")
 	loot.equip_armor_from_bag(item["uid"])
 	_assert_eq(loot.has_affix("executioner"), true, "Equipped gear activates Executioner affix")
+
+
+func _test_ch2_trees_and_gaze_statue() -> void:
+	var mc = MultiClassScript.new()
+	mc.oath_shards = 2
+	_assert_eq(mc.unlock_tree("gravekeeper"), true, "Unlock Gravekeeper (Necromancer) tree")
+	_assert_eq(mc.unlock_tree("dawnbreaker"), true, "Unlock Dawnbreaker (Valkyrie) tree")
+	_assert_eq(mc.invest_skill("raise_thrall"), true, "Invest Raise Thrall active skill")
+	_assert_eq(mc.active_bar.has("raise_thrall"), true, "Raise Thrall equipped to active bar")
+
+	# Player at origin facing +Z (yaw=0): statue at +Z is watched, statue at -Z is NOT watched!
+	_assert_eq(GazeStatueScript.is_player_looking_at(Vector3.ZERO, 0.0, Vector3(0, 0, 5)), true, "Weeping Statue in front of player is frozen")
+	_assert_eq(GazeStatueScript.is_player_looking_at(Vector3.ZERO, 0.0, Vector3(0, 0, -5)), false, "Weeping Statue behind player creeps closer")
+
+
+func _test_full_8_trees_endings_and_heirloom() -> void:
+	_assert_eq(MultiClassScript.TREES.size(), 8, "All 8 original archetypes available")
+	var mc = MultiClassScript.new()
+	mc.oath_shards = 2
+	_assert_eq(mc.unlock_tree("duelist"), true, "Unlock Duelist (Swashbuckler) tree")
+	_assert_eq(mc.unlock_tree("zephyrblade"), true, "Unlock Zephyrblade (Swiftblade) tree")
+	_assert_eq(mc.invest_skill("gale_dash"), true, "Invest Gale Dash psychic skill")
+
+	_assert_eq(StoryDataScript.LORE_ENTRIES.size(), 13, "Full 13-entry Story Codex authored")
+	_assert_eq(StoryDataScript.LORE_ENTRIES.has("lore_12_ending_reforge"), true, "Reforge Mercy ending present")
+	_assert_eq(StoryDataScript.LORE_ENTRIES.has("lore_13_ending_shatter"), true, "Shatter Ruin ending present")
+
+	var qm = QuestManagerScript.new()
+	qm.retire_hero("Rowan", "vanguard", 18)
+	_assert_eq(qm.retired_heroes.size(), 1, "Retired hero inscribed in Memorial")
+	_assert_eq(qm.ng_plus_level, 1, "NG+ Dawn Ascent incremented to 1")
+	_assert_approx(qm.heirloom_bonus_dmg, 12.0, 0.001, "Heirloom bonus dmg passed on (+12)")

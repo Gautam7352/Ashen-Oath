@@ -55,6 +55,34 @@ const LORE_ENTRIES: Dictionary = {
 		"title": "Chime Fragment I — The Warning",
 		"body": "As the Crypt Warden crumbles, the Bronze Clapper hums with a cold psychic whisper: 'Four seals remain. Vaelor did not betray you.'",
 	},
+	"lore_07_abbey": {
+		"title": "Sister Maren's Last Entry",
+		"body": "We kept the mire behind iron shutters and prayed to the Silver Rim. Turn your back on the stone angels in the Cloister only if you wish to wear their shadow.",
+	},
+	"lore_08_ch2_victory": {
+		"title": "Chime Fragment II — The Rooted Song",
+		"body": "The Silver Rim chimes pure emerald light over the Mire. Inside is carved a single harbor seal: 'Sail to Sunken Cove. The Ferryman remembers Sera.'",
+	},
+	"lore_09_cove": {
+		"title": "Chime Fragment III — Salt & Ghostlight",
+		"body": "Captain Dreadhollow laughed as his cutlass dissolved to seafoam: 'Keep sailing north, Oathbound. The Baron didn't steal the sun — he caged the storm inside it.'",
+	},
+	"lore_10_twist": {
+		"title": "Chime Fragment IV — Sera's Lullaby",
+		"body": "Vaelor's journal trembles with grief: 'The Hollow Choir fed on her fever through the bell's hum. I broke it into five songs so no single chime could wake what waits beneath the Crater.'",
+	},
+	"lore_11_wastes": {
+		"title": "Ashen Surveyor's Last Entry",
+		"body": "Across the burning stones of the Shattered Wastes, steel barely scratches the Choir. Strike with Psychic & Ethereal steel, watch the glowing floor runes, and do not blink.",
+	},
+	"lore_12_ending_reforge": {
+		"title": "Ending I — Dawn Ascent (Reforged)",
+		"body": "You bind the Hollow Choir inside a fresh Ashen Oath. Warm gold breaks over Ashen Village for the first time in three winters. The Sunbell rings whole — and New Game+ Dawn Ascent awaits!",
+	},
+	"lore_13_ending_shatter": {
+		"title": "Ending II — Void-Touched (Shattered)",
+		"body": "You shatter the final bronze shard and drink the Choir's whisper. Purple stars glitter above the Ember; your blades hum with permanent Psychic fury.",
+	},
 }
 
 

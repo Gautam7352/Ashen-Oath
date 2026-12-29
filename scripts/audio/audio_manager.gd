@@ -6,9 +6,12 @@ extends Node
 var _sfx: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
 var _music_player: AudioStreamPlayer
+var _amb_player: AudioStreamPlayer
+var _amb_streams: Dictionary = {}
 var _music_explore: AudioStream
 var _music_boss: AudioStream
 var _in_boss: bool = false
+var _cur_amb: String = ""
 
 
 func _ready() -> void:
@@ -31,6 +34,17 @@ func _ready() -> void:
 	_music_player = AudioStreamPlayer.new()
 	_music_player.volume_db = -14.0
 	add_child(_music_player)
+
+	_amb_player = AudioStreamPlayer.new()
+	_amb_player.volume_db = -20.0
+	add_child(_amb_player)
+	for aid in ["village", "graveyard", "crypt", "swamp"]:
+		var ap := "res://assets/audio/amb_%s.wav" % aid
+		if ResourceLoader.exists(ap):
+			var st: AudioStream = load(ap)
+			if st is AudioStreamWAV:
+				st.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			_amb_streams[aid] = st
 
 	if ResourceLoader.exists("res://assets/audio/music_explore.wav"):
 		_music_explore = load("res://assets/audio/music_explore.wav")
@@ -72,3 +86,16 @@ func set_boss_music(is_boss: bool) -> void:
 		_music_player.stream = target
 		_music_player.volume_db = -12.0 if is_boss else -15.0
 		_music_player.play()
+
+
+func set_zone_ambience(zone_id: String) -> void:
+	var key := "crypt"
+	if zone_id == "sanctuary": key = "village"
+	elif zone_id == "courtyard": key = "graveyard"
+	elif zone_id in ["swamp", "bell_tower"]: key = "swamp"
+	if _cur_amb == key and _amb_player.playing:
+		return
+	_cur_amb = key
+	if _amb_streams.has(key):
+		_amb_player.stream = _amb_streams[key]
+		_amb_player.play()

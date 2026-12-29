@@ -22,6 +22,11 @@ var opened_gates: Array[String] = []
 var opened_chests: Array[String] = []
 var broken_walls: Array[String] = []
 var cleared_shrines: Array[String] = []
+var mirrors_aligned: int = 0
+var ending_choice: String = "" # "", "reforge", "shatter"
+var ng_plus_level: int = 0
+var heirloom_bonus_dmg: float = 0.0
+var retired_heroes: Array[Dictionary] = []
 
 
 func add_key(key_id: String) -> bool:
@@ -112,6 +117,11 @@ func to_dict() -> Dictionary:
 		"opened_chests": opened_chests.duplicate(),
 		"broken_walls": broken_walls.duplicate(),
 		"cleared_shrines": cleared_shrines.duplicate(),
+		"mirrors_aligned": mirrors_aligned,
+		"ending_choice": ending_choice,
+		"ng_plus_level": ng_plus_level,
+		"heirloom_bonus_dmg": heirloom_bonus_dmg,
+		"retired_heroes": retired_heroes.duplicate(true),
 	}
 
 
@@ -141,4 +151,17 @@ func from_dict(d: Dictionary) -> void:
 	for w in d.get("broken_walls", []): broken_walls.append(String(w))
 	cleared_shrines.clear()
 	for s in d.get("cleared_shrines", []): cleared_shrines.append(String(s))
+	mirrors_aligned = int(d.get("mirrors_aligned", 0))
+	ending_choice = String(d.get("ending_choice", ""))
+	ng_plus_level = int(d.get("ng_plus_level", 0))
+	heirloom_bonus_dmg = float(d.get("heirloom_bonus_dmg", 0.0))
+	retired_heroes.clear()
+	for rh in d.get("retired_heroes", []): retired_heroes.append(rh.duplicate(true))
+	state_changed.emit()
+
+
+func retire_hero(hero_name: String, arch: String, lvl: int) -> void:
+	retired_heroes.append({"name": hero_name, "class": arch, "level": lvl})
+	heirloom_bonus_dmg += 12.0
+	ng_plus_level += 1
 	state_changed.emit()

@@ -15,6 +15,8 @@ signal player_died()
 signal spawn_floating_text(world_pos: Vector3, text: String, color: Color, is_big: bool)
 signal impact_feel(shake: float, hitstop_sec: float, zoom: float)
 signal play_sfx(sfx_name: String)
+signal combo_changed(count: int)
+signal summon_thrall_requested(pos: Vector3)
 
 const DamagePipelineScript := preload("res://scripts/combat/damage_pipeline.gd")
 const StatsComponentScript := preload("res://scripts/character/stats_component.gd")
@@ -57,6 +59,8 @@ var skill_cooldowns: Dictionary = {}
 
 var _combo_step: int = 0
 var _combo_reset_timer: float = 0.0
+var _hit_combo_count: int = 0
+var _hit_combo_timer: float = 0.0
 var _charge_time: float = 0.0
 var _is_charging: bool = false
 var _charge_ready_notified: bool = false
@@ -137,6 +141,11 @@ func _physics_process(delta: float) -> void:
 	_combo_reset_timer = maxf(0.0, _combo_reset_timer - delta)
 	if _combo_reset_timer <= 0.0:
 		_combo_step = 0
+	if _hit_combo_timer > 0.0:
+		_hit_combo_timer -= delta
+		if _hit_combo_timer <= 0.0:
+			_hit_combo_count = 0
+			combo_changed.emit(0)
 
 	for k in skill_cooldowns.keys():
 		if float(skill_cooldowns[k]) > 0.0:
@@ -342,6 +351,9 @@ func cast_active_slot(slot_idx: int) -> void:
 		current_hp = mini(max_hp, current_hp + heal)
 		spawn_floating_text.emit(global_position + Vector3(0, 1.9, 0), "+%d" % heal, Color(0.4, 1.0, 0.6), false)
 
+	if bool(def.get("summon_thrall", false)):
+		summon_thrall_requested.emit(global_position + Vector3(1.8, 0, 0.8))
+
 	var s_range: float = float(def.get("range", 4.0))
 	if hero_rig: hero_rig.play_action("skill", 0.34)
 	SlashVFXScript.spawn_slash_arc(get_parent(), global_position, rotation.y, s_color, s_range * 0.9, bool(def.get("is_aoe", false)))
@@ -365,7 +377,10 @@ func cast_active_slot(slot_idx: int) -> void:
 
 func _deal_hit_to_enemy(target: Node3D, base_dmg: float, power_ratio: float, dmg_type: String, stagger_dmg: float, wpn_drain: float) -> void:
 	var might_bonus := float(stats.get_stat("might")) * 0.025
-	var crit_chance := float(stats.get_stat("crit_chance"))
+	var crit_chance := float(stats.get_stat("crit_chance")) + (0.10 if _hit_combo_count >= 8 else 0.0)
+	_hit_combo_count += 1
+	_hit_combo_timer = 3.2
+	combo_changed.emit(_hit_combo_count)
 	var drain_pct := wpn_drain + float(stats.get_stat("life_drain_pct"))
 	if loot and loot.has_affix("vampiric_edge"):
 		drain_pct += 6.0
