@@ -42,9 +42,9 @@ static func _get_torus_mesh(radius: float, wide: bool) -> TorusMesh:
 		return _torus_mesh_cache[key] as TorusMesh
 	var r: float = float(q_rad) / 10.0
 	var torus := TorusMesh.new()
-	torus.inner_radius = r * 0.58
+	torus.inner_radius = r * (0.80 if wide else 0.72)
 	torus.outer_radius = r
-	torus.rings = 16
+	torus.rings = 28
 	torus.ring_segments = 10
 	if _torus_mesh_cache.size() >= _MAX_TORUS_CACHE:
 		_torus_mesh_cache.clear()
@@ -57,10 +57,10 @@ static func _get_arc_material(color: Color) -> StandardMaterial3D:
 	if _arc_mat_cache.has(key):
 		return _arc_mat_cache[key] as StandardMaterial3D
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(color.r, color.g, color.b, 0.85)
+	mat.albedo_color = Color(color.r, color.g, color.b, 0.38)
 	mat.emission_enabled = true
 	mat.emission = color
-	mat.emission_energy_multiplier = 2.2
+	mat.emission_energy_multiplier = 1.25
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	if _arc_mat_cache.size() >= _MAX_MAT_CACHE:
@@ -96,14 +96,14 @@ static func spawn_slash_arc(parent: Node, origin: Vector3, yaw: float, color: Co
 	var arc := MeshInstance3D.new()
 	arc.mesh = _get_torus_mesh(radius, wide)
 	arc.material_override = _get_arc_material(color)
-	arc.scale = Vector3(1.0, 0.14 if not wide else 0.22, 1.0)
-	arc.transparency = 0.0
+	arc.scale = Vector3(1.0, 0.08 if not wide else 0.12, 1.0)
+	arc.transparency = 0.15
 	pivot.add_child(arc)
 
 	var tw := pivot.create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(arc, "scale", Vector3(1.25, 0.04, 1.25), 0.18)
-	tw.tween_property(arc, "transparency", 1.0, 0.18)
+	tw.tween_property(arc, "scale", Vector3(1.22, 0.03, 1.22), 0.20)
+	tw.tween_property(arc, "transparency", 1.0, 0.20)
 	tw.chain().tween_callback(pivot.queue_free)
 
 

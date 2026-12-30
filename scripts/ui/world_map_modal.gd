@@ -28,14 +28,80 @@ const EDGES: Array = [
 	[8, 9], [9, 10],
 ]
 
+const RETIRE_CONFIRM_SECONDS: float = 4.0
+const RETIRE_DEFAULT_TEXT: String = "Retire Hero -> Legacy Heirloom (NG+)"
+
 var current_zone: String = "sanctuary"
 var _unlocked_ids: Array[String] = []
+var _retire_armed: bool = false
+var _retire_timer: float = 0.0
+var _retire_last_sec: int = -1
+var _retire_btn: Button = null
+var _retire_warn_sb: StyleBoxFlat = null
+var _retire_warn_hover_sb: StyleBoxFlat = null
+
+
+func _ready() -> void:
+	set_process(false)
+
+
+func _process(delta: float) -> void:
+	if not _retire_armed:
+		set_process(false)
+		return
+	_retire_timer -= delta
+	if _retire_timer <= 0.0:
+		_disarm_retire()
+		return
+	var sec := int(ceil(_retire_timer))
+	if sec != _retire_last_sec and _retire_btn != null and is_instance_valid(_retire_btn):
+		_retire_last_sec = sec
+		_retire_btn.text = "Tap Again to Retire (%ds)" % sec
+
+
+func _arm_retire() -> void:
+	_retire_armed = true
+	_retire_timer = RETIRE_CONFIRM_SECONDS
+	_retire_last_sec = int(ceil(_retire_timer))
+	if _retire_btn != null and is_instance_valid(_retire_btn):
+		_retire_btn.text = "Tap Again to Retire (%ds)" % _retire_last_sec
+		_retire_btn.add_theme_stylebox_override("normal", _retire_warn_sb)
+		_retire_btn.add_theme_stylebox_override("hover", _retire_warn_hover_sb)
+		_retire_btn.add_theme_stylebox_override("pressed", _retire_warn_sb)
+		_retire_btn.add_theme_color_override("font_color", Color(1.0, 0.96, 0.86))
+	set_process(true)
+
+
+func _disarm_retire() -> void:
+	_retire_armed = false
+	_retire_timer = 0.0
+	_retire_last_sec = -1
+	if _retire_btn != null and is_instance_valid(_retire_btn):
+		_retire_btn.text = RETIRE_DEFAULT_TEXT
+		_retire_btn.remove_theme_stylebox_override("normal")
+		_retire_btn.remove_theme_stylebox_override("hover")
+		_retire_btn.remove_theme_stylebox_override("pressed")
+		_retire_btn.remove_theme_color_override("font_color")
+	set_process(false)
+
+
+func _on_retire_pressed() -> void:
+	if not _retire_armed:
+		_arm_retire()
+		return
+	_disarm_retire()
+	retire_requested.emit()
 
 
 func build(cur_zone: String, secret_counts: Dictionary, zone_meta: Dictionary, visited_zones: Array = [], defeated_boss_zones: Array = []) -> void:
 	current_zone = cur_zone
 	_unlocked_ids.clear()
-	custom_minimum_size = Vector2(716, 392)
+	_retire_armed = false
+	_retire_timer = 0.0
+	_retire_last_sec = -1
+	_retire_btn = null
+	set_process(false)
+	custom_minimum_size = Vector2(716, 396)
 	for c in get_children():
 		c.queue_free()
 
@@ -52,9 +118,10 @@ func build(cur_zone: String, secret_counts: Dictionary, zone_meta: Dictionary, v
 		var boss_tag: String = " ✓" if defeated_boss_zones.has(zid) else ""
 		var lock_tag: String = "" if unlocked else " 🔒"
 		btn.text = "%s %s%s%s%s" % [n["icon"], n["label"], boss_tag, lock_tag, sc]
-		btn.add_theme_font_size_override("font_size", 11)
+		btn.add_theme_font_size_override("font_size", 12)
 		btn.position = n["pos"] - Vector2(78, 30)
 		btn.custom_minimum_size = Vector2(158, 60)
+		btn.size = Vector2(158, 60)
 		btn.disabled = not unlocked
 		var is_cur := (zid == current_zone)
 		var sb := StyleBoxFlat.new()
@@ -63,27 +130,52 @@ func build(cur_zone: String, secret_counts: Dictionary, zone_meta: Dictionary, v
 		sb.border_color = border
 		sb.set_border_width_all(3 if is_cur else 2)
 		sb.set_corner_radius_all(8)
+		sb.content_margin_left = 6
+		sb.content_margin_right = 6
+		sb.content_margin_top = 4
+		sb.content_margin_bottom = 4
 		btn.add_theme_stylebox_override("normal", sb)
 		btn.add_theme_stylebox_override("disabled", sb)
 		var sb_hover := sb.duplicate() as StyleBoxFlat
 		sb_hover.bg_color = sb.bg_color.lightened(0.12)
 		btn.add_theme_stylebox_override("hover", sb_hover)
-		btn.pressed.connect(func() -> void: zone_selected.emit(zid))
+		btn.pressed.connect(func() -> void:
+			_disarm_retire()
+			zone_selected.emit(zid)
+		)
 		add_child(btn)
+
+	_retire_warn_sb = StyleBoxFlat.new()
+	_retire_warn_sb.bg_color = Color(0.62, 0.14, 0.12, 0.98)
+	_retire_warn_sb.border_color = Color(1.0, 0.72, 0.24, 1.0)
+	_retire_warn_sb.set_border_width_all(2)
+	_retire_warn_sb.set_corner_radius_all(6)
+	_retire_warn_sb.content_margin_left = 10
+	_retire_warn_sb.content_margin_right = 10
+	_retire_warn_sb.content_margin_top = 8
+	_retire_warn_sb.content_margin_bottom = 8
+	_retire_warn_hover_sb = _retire_warn_sb.duplicate() as StyleBoxFlat
+	_retire_warn_hover_sb.bg_color = _retire_warn_sb.bg_color.lightened(0.12)
 
 	var rst := Button.new()
 	rst.text = "Oathbound Reset (Respawn All)"
-	rst.position = Vector2(80, 342)
-	rst.custom_minimum_size = Vector2(260, 34)
-	rst.pressed.connect(func() -> void: reset_requested.emit())
+	rst.position = Vector2(72, 334)
+	rst.custom_minimum_size = Vector2(266, 46)
+	rst.size = Vector2(266, 46)
+	rst.pressed.connect(func() -> void:
+		_disarm_retire()
+		reset_requested.emit()
+	)
 	add_child(rst)
 
 	var ret := Button.new()
-	ret.text = "Retire Hero -> Legacy Heirloom (NG+)"
-	ret.position = Vector2(366, 342)
-	ret.custom_minimum_size = Vector2(275, 34)
-	ret.pressed.connect(func() -> void: retire_requested.emit())
+	ret.text = RETIRE_DEFAULT_TEXT
+	ret.position = Vector2(360, 334)
+	ret.custom_minimum_size = Vector2(292, 46)
+	ret.size = Vector2(292, 46)
+	ret.pressed.connect(_on_retire_pressed)
 	add_child(ret)
+	_retire_btn = ret
 	queue_redraw()
 
 

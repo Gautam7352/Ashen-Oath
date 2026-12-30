@@ -36,7 +36,7 @@ const PORTAL_SHADER := "res://assets/shaders/portal_vortex.gdshader"
 
 const ZONE_META: Dictionary = {
 	"sanctuary": {"name": "Ashen Village", "subtitle": "Safe Haven", "center": Vector3(0, 0, 0), "half": Vector2(18, 15), "spawn": Vector3(0, 1.0, 5.2), "secrets_total": 0},
-	"courtyard": {"name": "Old Graveyard", "subtitle": "", "center": Vector3(140, 0, 0), "half": Vector2(38, 31), "spawn": Vector3(140, 1.0, 24.5), "secrets_total": 3},
+	"courtyard": {"name": "Old Graveyard", "subtitle": "", "center": Vector3(140, 0, 0), "half": Vector2(38, 31), "spawn": Vector3(140, 1.0, 21.8), "secrets_total": 3},
 	"nave": {"name": "Abandoned Crypt", "subtitle": "", "center": Vector3(280, 0, 0), "half": Vector2(42, 33), "spawn": Vector3(280, 1.0, 25.0), "secrets_total": 3},
 	"sanctum": {"name": "Warden's Sanctum", "subtitle": "Boss Arena", "center": Vector3(440, 0, 0), "half": Vector2(20, 20), "spawn": Vector3(440, 1.0, 13.5), "secrets_total": 0},
 	"swamp": {"name": "Sunken Mire", "subtitle": "", "center": Vector3(0, 0, -140), "half": Vector2(36, 29), "spawn": Vector3(0, 1.0, -118.0), "secrets_total": 2},
@@ -159,6 +159,19 @@ var _toast_equip_btn: Button
 var _toast_timer: float = 0.0
 var _toast_item: Dictionary = {}
 var _memorial_group: Node3D
+var _tl_panel: PanelContainer
+var _tr_stack: VBoxContainer
+var _bc_box: VBoxContainer
+var _prompt_row: HBoxContainer
+var _skill_row: HBoxContainer
+var _title_vbox: Control
+var _title_bot: VBoxContainer
+var _title_gear_btn: Button
+var _modal_close_btn: Button
+var _menu_btn_entries: Array[Dictionary] = []
+var _qt_toggle: Button
+var _safe_insets: Vector4 = Vector4.ZERO
+var _touch_quest_default_applied: bool = false
 
 
 func _ready() -> void:
@@ -252,13 +265,222 @@ func _ready() -> void:
 	else:
 		_apply_settings()
 
+	_apply_mobile_graphics_optimizations()
+	_set_training_dummy_labels_visible(false)
 	_apply_settings_live()
 	_apply_ng_plus_scaling(false)
 	_set_active_zone_visibility("sanctuary")
 	_refresh_title_highlights()
+	if get_viewport() and not get_viewport().size_changed.is_connected(_apply_safe_area):
+		get_viewport().size_changed.connect(_apply_safe_area)
+	_apply_safe_area()
 
 	if OS.get_cmdline_user_args().has("--capture-shot"):
 		_run_capture_sequence()
+
+
+func _apply_mobile_graphics_optimizations() -> void:
+	var is_mobile_gpu := (RenderingServer.get_current_rendering_method() == "mobile") or OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios")
+	if not is_mobile_gpu:
+		return
+	var we := get_node_or_null("WorldEnvironment") as WorldEnvironment
+	if we and we.environment:
+		we.environment.ssao_enabled = false
+	var vp := get_viewport()
+	if vp:
+		vp.scaling_3d_scale = 0.75
+		vp.positional_shadow_atlas_size = 1024
+	RenderingServer.directional_shadow_atlas_set_size(1024, false)
+	var sun := get_node_or_null("DirectionalLight3D") as DirectionalLight3D
+	if sun:
+		sun.directional_shadow_max_distance = 42.0
+	for n in get_tree().root.find_children("*", "OmniLight3D", true, false):
+		(n as OmniLight3D).shadow_enabled = false
+	for n in get_tree().root.find_children("*", "SpotLight3D", true, false):
+		(n as SpotLight3D).shadow_enabled = false
+
+
+func _set_training_dummy_labels_visible(vis: bool) -> void:
+	for d in get_tree().get_nodes_in_group("training_dummies"):
+		for c in d.get_children():
+			if c is Label3D:
+				c.visible = vis
+
+
+func _strip_desktop_keycaps(text: String) -> String:
+	var out := text
+	for tag in [" [Tab]", "[Tab] ", "[Tab]", " [I]", "[I] ", "[I]", " [C]", "[C] ", "[C]", " [J]", "[J] ", "[J]", " [M]", "[M] ", "[M]", " [E]", "[E] ", "[E]", " [Q]", "[Q] ", "[Q]"]:
+		out = out.replace(tag, "")
+	return out.strip_edges()
+
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_WM_GO_BACK_REQUEST:
+			if _modal_open != "":
+				_close_modal()
+			elif not _in_title:
+				_toggle_modal("settings")
+		NOTIFICATION_APPLICATION_PAUSED:
+			_reset_touch_and_pinch()
+			if not _in_title and _player != null and save_sys != null and quest_mgr != null:
+				_save_progress()
+				if _modal_open == "":
+					_pause_for_modal("settings")
+		NOTIFICATION_APPLICATION_FOCUS_OUT:
+			_reset_touch_and_pinch()
+			if not _in_title and _player != null and save_sys != null and quest_mgr != null:
+				_save_progress()
+
+
+func _reset_touch_and_pinch() -> void:
+	if _touch_root and _touch_root.has_method("reset_touches"):
+		_touch_root.reset_touches()
+	if _cam and _cam.has_method("reset_pinch_touches"):
+		_cam.reset_pinch_touches()
+
+
+func _is_touch_active() -> bool:
+	return _touch_root != null and _touch_root.visible
+
+
+func _compute_safe_insets() -> Vector4:
+	if not (OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios")):
+		return Vector4.ZERO
+	var win_size := Vector2(DisplayServer.window_get_size())
+	var vp := get_viewport()
+	if vp == null or win_size.x <= 0.0 or win_size.y <= 0.0:
+		return Vector4.ZERO
+	var vp_size := vp.get_visible_rect().size
+	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
+		return Vector4.ZERO
+	var safe := Rect2(DisplayServer.get_display_safe_area())
+	if safe.size.x <= 0.0 or safe.size.y <= 0.0:
+		return Vector4.ZERO
+	var sx := vp_size.x / win_size.x
+	var sy := vp_size.y / win_size.y
+	var left := clampf(safe.position.x * sx, 0.0, vp_size.x * 0.15)
+	var top := clampf(safe.position.y * sy, 0.0, vp_size.y * 0.15)
+	var right := clampf((win_size.x - safe.end.x) * sx, 0.0, vp_size.x * 0.15)
+	var bottom := clampf((win_size.y - safe.end.y) * sy, 0.0, vp_size.y * 0.15)
+	return Vector4(left, top, right, bottom)
+
+
+func _apply_safe_area() -> void:
+	_safe_insets = _compute_safe_insets()
+	var left := _safe_insets.x
+	var top := _safe_insets.y
+	var right := _safe_insets.z
+	var bottom := _safe_insets.w
+	if _tl_panel:
+		_tl_panel.position = Vector2(14.0 + left, 12.0 + top)
+	if _tr_stack:
+		_tr_stack.offset_left = -274.0 - right
+		_tr_stack.offset_right = -14.0 - right
+		_tr_stack.offset_top = 12.0 + top
+	if _boss_box:
+		_boss_box.offset_top = 12.0 + top
+	if _title_gear_btn:
+		_title_gear_btn.offset_left = -64.0 - right
+		_title_gear_btn.offset_right = -16.0 - right
+		_title_gear_btn.offset_top = 16.0 + top
+		_title_gear_btn.offset_bottom = 64.0 + top
+	if _title_vbox:
+		_title_vbox.offset_top = 12.0 + top
+	if _title_bot:
+		var safe_bm := maxf(12.0, bottom + 8.0)
+		_title_bot.offset_top = 0.0
+		_title_bot.offset_bottom = -safe_bm
+	if _touch_root and _touch_root.has_method("set_safe_insets"):
+		_touch_root.set_safe_insets(left, top, right, bottom)
+	_clamp_modal_panel()
+	_apply_touch_hud_layout()
+
+
+func _clamp_modal_panel() -> void:
+	if _modal_panel == null:
+		return
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var vp_size := vp.get_visible_rect().size
+	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
+		return
+	var left := _safe_insets.x
+	var top := _safe_insets.y
+	var right := _safe_insets.z
+	var bottom := _safe_insets.w
+	var pad := 16.0
+	var avail_w := maxf(300.0, vp_size.x - left - right - pad * 2.0)
+	var avail_h := maxf(240.0, vp_size.y - top - bottom - pad * 2.0)
+	var target_w := minf(860.0, avail_w)
+	var target_h := minf(560.0, avail_h)
+	var center_offset_x := (left - right) * 0.5
+	var center_offset_y := (top - bottom) * 0.5
+	_modal_panel.offset_left = center_offset_x - target_w * 0.5
+	_modal_panel.offset_right = center_offset_x + target_w * 0.5
+	_modal_panel.offset_top = center_offset_y - target_h * 0.5
+	_modal_panel.offset_bottom = center_offset_y + target_h * 0.5
+
+
+func _apply_touch_hud_layout() -> void:
+	var touch_on := _is_touch_active()
+	var left := _safe_insets.x
+	var top := _safe_insets.y
+	var right := _safe_insets.z
+	var bottom := _safe_insets.w
+	if _skill_row:
+		_skill_row.visible = not touch_on
+	if _hint_lbl:
+		_hint_lbl.visible = not touch_on
+	if _bc_box:
+		_bc_box.visible = (_modal_open == "")
+		if touch_on:
+			_bc_box.offset_left = -220
+			_bc_box.offset_right = 220
+			_bc_box.offset_top = -62 - bottom
+			_bc_box.offset_bottom = -8 - bottom
+		else:
+			_bc_box.offset_left = -360
+			_bc_box.offset_right = 360
+			_bc_box.offset_top = -132 - bottom
+			_bc_box.offset_bottom = -10 - bottom
+	if _toast_panel:
+		if touch_on:
+			_toast_panel.anchor_left = 0.5
+			_toast_panel.anchor_right = 0.5
+			_toast_panel.anchor_top = 0.0
+			_toast_panel.anchor_bottom = 0.0
+			_toast_panel.offset_left = -170
+			_toast_panel.offset_right = 170
+			_toast_panel.offset_top = 74 + top
+			_toast_panel.offset_bottom = 170 + top
+		else:
+			_toast_panel.anchor_left = 0.0
+			_toast_panel.anchor_right = 0.0
+			_toast_panel.anchor_top = 1.0
+			_toast_panel.anchor_bottom = 1.0
+			_toast_panel.offset_left = 16 + left
+			_toast_panel.offset_right = 340 + left
+			_toast_panel.offset_top = -120 - bottom
+			_toast_panel.offset_bottom = -20 - bottom
+	if _combo_lbl:
+		if touch_on:
+			_combo_lbl.anchor_top = 0.22
+			_combo_lbl.offset_left = -486 - right
+			_combo_lbl.offset_right = -286 - right
+		else:
+			_combo_lbl.anchor_top = 0.44
+			_combo_lbl.offset_left = -260 - right
+			_combo_lbl.offset_right = -24 - right
+	if _modal_close_btn:
+		_modal_close_btn.text = "Close" if touch_on else "Close [Esc]"
+	for entry in _menu_btn_entries:
+		var mb: Button = entry.get("btn")
+		if is_instance_valid(mb):
+			var label: String = String(entry.get("label", ""))
+			var key_tag: String = String(entry.get("key", ""))
+			mb.tooltip_text = label if touch_on else "%s [%s]" % [label, key_tag]
 
 
 func _exit_tree() -> void:
@@ -327,6 +549,15 @@ func _apply_settings_live() -> void:
 	var m_vol := float(settings_mgr.get_val("vol_master", 0.90))
 	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(0.001, m_vol)))
 	Engine.max_fps = int(settings_mgr.get_val("fps_cap", 60))
+	var fs := float(settings_mgr.get_val("font_scale", 1.0))
+	var tf_script: Script = ThemeFactoryScript
+	for m in tf_script.get_script_method_list():
+		if String(m.get("name", "")) == "apply_font_scale":
+			var ui_theme: Theme = _hud_root.theme if (_hud_root and _hud_root.theme) else ThemeFactoryScript.get_theme()
+			if ui_theme:
+				tf_script.call("apply_font_scale", ui_theme, fs)
+			break
+	_apply_safe_area()
 	_apply_ng_plus_scaling(false)
 	_refresh_title_highlights()
 
@@ -578,6 +809,12 @@ func _start_game(load_existing: bool) -> void:
 	get_tree().paused = false
 	_player.input_blocked = false
 	_cam.orbit_title = false
+	_set_training_dummy_labels_visible(true)
+	if _is_touch_active() and not _touch_quest_default_applied:
+		_quest_collapsed = true
+		if _quest_panel:
+			_quest_panel.visible = false
+		_touch_quest_default_applied = true
 	if not load_existing:
 		save_sys.reset_all_enemies()
 		save_sys.secrets_found.clear()
@@ -748,17 +985,26 @@ func _refresh_title_highlights() -> void:
 
 func _build_title_screen() -> void:
 	_title_overlay = Control.new()
-	_title_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_title_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_title_overlay.offset_left = 0.0
+	_title_overlay.offset_top = 0.0
+	_title_overlay.offset_right = 0.0
+	_title_overlay.offset_bottom = 0.0
 	_title_overlay.theme = ThemeFactoryScript.get_theme()
 	_hud.add_child(_title_overlay)
 
+	var title_scrim := PanelContainer.new()
+	title_scrim.anchor_left = 0.5
+	title_scrim.anchor_right = 0.5
+	title_scrim.anchor_top = 0.05
+	title_scrim.offset_left = -340
+	title_scrim.offset_right = 340
+	title_scrim.add_theme_stylebox_override("panel", ThemeFactoryScript.make_box(Color(0.03, 0.035, 0.07, 0.64), Color(0.78, 0.60, 0.26, 0.45), 1, 12, 24, 10))
+	_title_overlay.add_child(title_scrim)
+
 	var vbox := VBoxContainer.new()
-	vbox.anchor_left = 0.5
-	vbox.anchor_right = 0.5
-	vbox.anchor_top = 0.06
-	vbox.offset_left = -360
-	vbox.offset_right = 360
-	_title_overlay.add_child(vbox)
+	_title_vbox = title_scrim
+	title_scrim.add_child(vbox)
 
 	var title := Label.new()
 	title.text = "ASHEN OATH"
@@ -783,22 +1029,29 @@ func _build_title_screen() -> void:
 	var gear_btn := Button.new()
 	gear_btn.anchor_left = 1.0
 	gear_btn.anchor_right = 1.0
-	gear_btn.offset_left = -58
+	gear_btn.offset_left = -64
 	gear_btn.offset_right = -16
 	gear_btn.offset_top = 16
-	gear_btn.offset_bottom = 58
+	gear_btn.offset_bottom = 64
+	gear_btn.custom_minimum_size = Vector2(48, 48)
 	gear_btn.icon = ThemeFactoryScript.load_icon("gear_settings")
 	gear_btn.tooltip_text = "Settings"
 	gear_btn.pressed.connect(func() -> void: _toggle_modal("settings"))
+	_title_gear_btn = gear_btn
 	_title_overlay.add_child(gear_btn)
 
 	var bot := VBoxContainer.new()
 	bot.anchor_left = 0.5
 	bot.anchor_right = 0.5
-	bot.anchor_top = 0.69
+	bot.anchor_top = 0.58
+	bot.anchor_bottom = 1.0
+	bot.alignment = BoxContainer.ALIGNMENT_END
 	bot.offset_left = -330
 	bot.offset_right = 330
-	bot.add_theme_constant_override("separation", 10)
+	bot.offset_top = 0
+	bot.offset_bottom = -12
+	bot.add_theme_constant_override("separation", 8)
+	_title_bot = bot
 	_title_overlay.add_child(bot)
 
 	var class_row := HBoxContainer.new()
@@ -809,7 +1062,7 @@ func _build_title_screen() -> void:
 	for pair in [["VANGUARD", "vanguard"], ["NIGHTSTALKER", "nightstalker"], ["VOIDWEAVER", "voidweaver"]]:
 		var cb := Button.new()
 		cb.text = pair[0]
-		cb.custom_minimum_size = Vector2(180, 40)
+		cb.custom_minimum_size = Vector2(180, 48)
 		var arch: String = pair[1]
 		cb.pressed.connect(func() -> void:
 			_title_selected_class = arch
@@ -829,7 +1082,7 @@ func _build_title_screen() -> void:
 		var ddef: Dictionary = DifficultyConfigScript.DEFS[d_id]
 		var db := Button.new()
 		db.text = "%s" % ddef["label"].to_upper()
-		db.custom_minimum_size = Vector2(118, 32)
+		db.custom_minimum_size = Vector2(118, 44)
 		var chosen_d: String = d_id
 		db.pressed.connect(func() -> void:
 			if settings_mgr:
@@ -859,12 +1112,18 @@ func _build_title_screen() -> void:
 	play_btn.add_theme_stylebox_override("normal", ThemeFactoryScript.make_box(Color(0.14, 0.20, 0.34, 0.96), ThemeFactoryScript.BORDER_BRONZE, 2, 8))
 	play_btn.pressed.connect(func() -> void: _start_game(false))
 	play_row.add_child(play_btn)
+	if _modal_panel and _modal_panel.get_parent() == _hud:
+		_hud.move_child(_modal_panel, -1)
 
 
 func _build_hud() -> void:
 	for c in _hud.get_children(): c.queue_free()
 	_hud_root = Control.new()
-	_hud_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hud_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_hud_root.offset_left = 0.0
+	_hud_root.offset_top = 0.0
+	_hud_root.offset_right = 0.0
+	_hud_root.offset_bottom = 0.0
 	_hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud_root.theme = ThemeFactoryScript.get_theme()
 	_hud.add_child(_hud_root)
@@ -873,6 +1132,7 @@ func _build_hud() -> void:
 	var tl_panel := PanelContainer.new()
 	tl_panel.position = Vector2(14, 12)
 	tl_panel.add_theme_stylebox_override("panel", ThemeFactoryScript.make_box(ThemeFactoryScript.BG_PANEL, ThemeFactoryScript.BORDER_BRONZE, 2, 8, 10, 7))
+	_tl_panel = tl_panel
 	_hud_root.add_child(tl_panel)
 	var tl := VBoxContainer.new()
 	tl.custom_minimum_size = Vector2(224, 0)
@@ -913,6 +1173,10 @@ func _build_hud() -> void:
 	_boss_box.offset_top = 12
 	_boss_box.visible = false
 	_hud_root.add_child(_boss_box)
+	var boss_pill := PanelContainer.new()
+	boss_pill.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	boss_pill.add_theme_stylebox_override("panel", ThemeFactoryScript.make_box(Color(0.04, 0.04, 0.08, 0.72), Color(0.78, 0.32, 0.24, 0.65), 1, 6, 12, 3))
+	_boss_box.add_child(boss_pill)
 	_boss_lbl = Label.new()
 	_boss_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_boss_lbl.add_theme_font_size_override("font_size", 19)
@@ -920,7 +1184,7 @@ func _build_hud() -> void:
 	if df:
 		_boss_lbl.add_theme_font_override("font", df)
 	_boss_lbl.modulate = Color(1.0, 0.45, 0.36)
-	_boss_box.add_child(_boss_lbl)
+	boss_pill.add_child(_boss_lbl)
 	_boss_bar = ProgressBar.new()
 	_boss_bar.custom_minimum_size = Vector2(480, 16)
 	_boss_bar.show_percentage = false
@@ -931,10 +1195,11 @@ func _build_hud() -> void:
 	var tr := VBoxContainer.new()
 	tr.anchor_left = 1.0
 	tr.anchor_right = 1.0
-	tr.offset_left = -268
+	tr.offset_left = -274
 	tr.offset_right = -14
 	tr.offset_top = 12
 	tr.add_theme_constant_override("separation", 4)
+	_tr_stack = tr
 	_hud_root.add_child(tr)
 	_zone_lbl = Label.new()
 	_zone_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -956,25 +1221,28 @@ func _build_hud() -> void:
 
 	var menu_row := HBoxContainer.new()
 	menu_row.alignment = BoxContainer.ALIGNMENT_END
-	menu_row.add_theme_constant_override("separation", 4)
+	menu_row.add_theme_constant_override("separation", 6)
 	tr.add_child(menu_row)
+	_menu_btn_entries.clear()
 	for entry in [["skills", "C", "skills"], ["bag", "I", "inventory"], ["codex", "J", "codex"], ["map", "M", "map"], ["gear_settings", "Esc", "settings"]]:
 		var btn := Button.new()
 		btn.icon = ThemeFactoryScript.load_icon(entry[0])
 		btn.tooltip_text = "%s [%s]" % [entry[2].capitalize(), entry[1]]
-		btn.custom_minimum_size = Vector2(36, 32)
+		btn.custom_minimum_size = Vector2(44, 42)
 		var target_m: String = entry[2]
 		btn.pressed.connect(func() -> void: _toggle_modal(target_m))
 		menu_row.add_child(btn)
+		_menu_btn_entries.append({"btn": btn, "label": entry[2].capitalize(), "key": entry[1]})
 
 	var qt_toggle := Button.new()
 	qt_toggle.text = "Quest"
-	qt_toggle.custom_minimum_size = Vector2(68, 22)
+	qt_toggle.custom_minimum_size = Vector2(84, 38)
 	qt_toggle.size_flags_horizontal = Control.SIZE_SHRINK_END
 	qt_toggle.pressed.connect(func() -> void:
 		_quest_collapsed = not _quest_collapsed
 		if _quest_panel: _quest_panel.visible = not _quest_collapsed
 	)
+	_qt_toggle = qt_toggle
 	tr.add_child(qt_toggle)
 
 	_quest_panel = PanelContainer.new()
@@ -1023,11 +1291,12 @@ func _build_hud() -> void:
 	tv.add_child(t_row)
 	_toast_equip_btn = Button.new()
 	_toast_equip_btn.text = "Quick Equip"
-	_toast_equip_btn.custom_minimum_size = Vector2(120, 26)
+	_toast_equip_btn.custom_minimum_size = Vector2(132, 42)
 	_toast_equip_btn.pressed.connect(_on_quick_equip_pressed)
 	t_row.add_child(_toast_equip_btn)
 	var t_dismiss := Button.new()
 	t_dismiss.text = "Hide"
+	t_dismiss.custom_minimum_size = Vector2(72, 42)
 	t_dismiss.pressed.connect(func() -> void:
 		_toast_timer = 0.0
 		_toast_panel.visible = false
@@ -1037,6 +1306,11 @@ func _build_hud() -> void:
 	# Full Multi-Touch Mobile HUD (Arcade & Dual-Stick, wired to try_dodge!)
 	var touch := Control.new()
 	touch.set_script(TouchHUDScript)
+	touch.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	touch.offset_left = 0.0
+	touch.offset_top = 0.0
+	touch.offset_right = 0.0
+	touch.offset_bottom = 0.0
 	touch.visible = false
 	touch.move_vector_changed.connect(func(v: Vector2) -> void:
 		if _player and _player.input_adapter: _player.input_adapter.touch_move = v
@@ -1071,11 +1345,13 @@ func _build_hud() -> void:
 	bc.offset_top = -132
 	bc.offset_bottom = -10
 	bc.add_theme_constant_override("separation", 4)
+	_bc_box = bc
 	_hud_root.add_child(bc)
 
 	var prompt_row := HBoxContainer.new()
 	prompt_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	prompt_row.add_theme_constant_override("separation", 6)
+	_prompt_row = prompt_row
 	bc.add_child(prompt_row)
 	_prompt_icon = TextureRect.new()
 	_prompt_icon.texture = ThemeFactoryScript.load_icon("hand_interact")
@@ -1092,6 +1368,7 @@ func _build_hud() -> void:
 	var skill_row := HBoxContainer.new()
 	skill_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	skill_row.add_theme_constant_override("separation", 8)
+	_skill_row = skill_row
 	bc.add_child(skill_row)
 	_skill_buttons.clear()
 	for i in range(4):
@@ -1127,6 +1404,7 @@ func _build_hud() -> void:
 
 	_log_lbl = Label.new()
 	_log_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_log_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_log_lbl.add_theme_font_size_override("font_size", 12)
 	_log_lbl.modulate = Color(0.95, 0.93, 0.88)
 	_log_lbl.text = "Welcome to Ashen-Oath."
@@ -1166,7 +1444,9 @@ func _build_hud() -> void:
 	header.add_child(_modal_title)
 	var close_btn := Button.new()
 	close_btn.text = "Close [Esc]"
+	close_btn.custom_minimum_size = Vector2(96, 44)
 	close_btn.pressed.connect(_close_modal)
+	_modal_close_btn = close_btn
 	header.add_child(close_btn)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1180,6 +1460,7 @@ func _build_hud() -> void:
 
 func _teleport_to_zone(zone_id: String) -> void:
 	if not ZONE_META.has(zone_id): return
+	_reset_touch_and_pinch()
 	current_zone = zone_id
 	_set_active_zone_visibility(zone_id)
 	quest_mgr.mark_zone_visited(zone_id)
@@ -1535,7 +1816,10 @@ func _on_boss_summon(pos: Vector3, rig_k: String, owner_zone: String = "") -> vo
 	w.add_child(col)
 	get_zone_root(z).add_child(w)
 	_wire_enemy(w)
-	_on_combat_log("The boss summons %s! Press [Tab] for Ethereal!" % w.enemy_name)
+	if _is_touch_active():
+		_on_combat_log("The boss summons %s! Swap to Ethereal!" % w.enemy_name)
+	else:
+		_on_combat_log("The boss summons %s! Press [Tab] for Ethereal!" % w.enemy_name)
 
 
 func _on_enemy_died(enemy_node: Node3D, was_takedown: bool) -> void:
@@ -1601,7 +1885,10 @@ func _on_enemy_died(enemy_node: Node3D, was_takedown: bool) -> void:
 			var names: Array[String] = []
 			for uz in unlocked_zones:
 				names.append(String(ZONE_META.get(uz, {"name": uz})["name"]))
-			_on_combat_log("NEW CHAPTER UNLOCKED: %s (World Map [M])! (+%d XP)" % [", ".join(names), milestone_xp])
+			if _is_touch_active():
+				_on_combat_log("NEW CHAPTER UNLOCKED: %s (World Map)! (+%d XP)" % [", ".join(names), milestone_xp])
+			else:
+				_on_combat_log("NEW CHAPTER UNLOCKED: %s (World Map [M])! (+%d XP)" % [", ".join(names), milestone_xp])
 		if _player.hero_rig: _player.hero_rig.play_action("cheer", 2.0)
 		audio_mgr.set_boss_music(false)
 		audio_mgr.play("levelup")
@@ -1652,32 +1939,46 @@ func _on_hud_updated(state: Dictionary) -> void:
 	var diff_tag := String(settings_mgr.get_val("difficulty", "medium")).capitalize() if settings_mgr else "Medium"
 	var ob_tag := " • OATH" if (settings_mgr and bool(settings_mgr.get_val("oathbound", false))) else ""
 	_xp_lbl.text = "Lv.%d %s  •  %s%s  •  SP %d" % [state["level"], _player.origin_class.capitalize(), diff_tag, ob_tag, _player.multiclass.skill_points]
-	_weapon_lbl.text = "[Tab] %s [%s]" % [state["weapon_name"], state["weapon_type"].to_upper()]
+	var touch_on := _is_touch_active()
+	_weapon_lbl.text = ("%s [%s]" if touch_on else "[Tab] %s [%s]") % [state["weapon_name"], state["weapon_type"].to_upper()]
 	_gold_lbl.text = "Gold: %d  Keys: %d  Shards: %d" % [state["gold"], quest_mgr.keys.size(), _player.multiclass.oath_shards]
-	_potion_lbl.text = "[Q] Potions: %.2f / %d" % [state["potions"], state["max_potions"]]
-	var ptxt := String(state["prompt"])
+	_potion_lbl.text = ("Potions: %.2f / %d" if touch_on else "[Q] Potions: %.2f / %d") % [state["potions"], state["max_potions"]]
+	var raw_ptxt := String(state["prompt"])
+	var ptxt := raw_ptxt.replace("[E] ", "") if touch_on else raw_ptxt
 	_prompt_lbl.text = ptxt
 	if _prompt_icon:
 		_prompt_icon.visible = (ptxt != "")
 	if _touch_root and _touch_root.has_method("set_context_active"):
-		_touch_root.set_context_active(ptxt != "", ptxt.contains("TAKEDOWN"))
+		_touch_root.set_context_active(raw_ptxt != "", raw_ptxt.contains("TAKEDOWN"))
+	if _touch_root and _touch_root.has_method("update_action_badges"):
+		var pot_count := int(floorf(float(state.get("potions", 0.0))))
+		var is_eth := String(state.get("weapon_type", "")).to_lower() == "ethereal"
+		_touch_root.update_action_badges(pot_count, is_eth)
 	var bar: Array = state["active_bar"]
 	var cds: Dictionary = state["cooldowns"]
 	var cur_mana: int = int(state["mana"])
+	var touch_slots: Array = []
 	for i in range(4):
 		var sid: String = bar[i] if i < bar.size() else ""
 		var btn = _skill_buttons[i]
 		if sid == "":
 			if btn.has_method("update_slot"):
 				btn.update_slot(str(i + 1), "—", 0.0, 1.0, false, ThemeFactoryScript.BORDER_BRONZE)
+			touch_slots.append({"name": "—", "cd_ratio": 0.0, "mana_ok": false, "empty": true})
 		else:
 			var def: Dictionary = _player.multiclass.get_skill_def(sid)
 			var rem: float = float(cds.get(sid, 0.0))
 			var max_cd: float = float(def.get("cooldown", 4.0))
 			var cost: int = int(def.get("mana_cost", 10))
 			var col: Color = def.get("color", ThemeFactoryScript.ACCENT_AMBER)
+			var sname := String(def.get("name", sid))
+			var mana_ok := cur_mana >= cost
 			if btn.has_method("update_slot"):
-				btn.update_slot(str(i + 1), String(def.get("name", sid)), rem, max_cd, _player.current_mana >= cost, col)
+				btn.update_slot(str(i + 1), sname, rem, max_cd, mana_ok, col)
+			var cd_ratio := clampf(rem / maxf(0.01, max_cd), 0.0, 1.0) if rem > 0.0 else 0.0
+			touch_slots.append({"name": sname, "cd_ratio": cd_ratio, "mana_ok": mana_ok, "empty": false})
+	if _touch_root and _touch_root.has_method("update_skill_slots"):
+		_touch_root.update_skill_slots(touch_slots)
 
 
 func _on_combo_changed(count: int) -> void:
@@ -1712,11 +2013,22 @@ func _pause_for_modal(which: String) -> void:
 	_modal_open = which
 	Engine.time_scale = 1.0
 	_hitstop_timer = 0.0
+	_reset_touch_and_pinch()
 	_player.input_blocked = true
 	get_tree().paused = true
 	if _combo_lbl:
 		_combo_lbl.visible = false
-	_modal_panel.visible = true
+	if _bc_box:
+		_bc_box.visible = false
+	if _in_title and _title_overlay:
+		_title_overlay.visible = false
+	_clamp_modal_panel()
+	if _modal_close_btn:
+		_modal_close_btn.text = "Close" if _is_touch_active() else "Close [Esc]"
+	if _modal_panel:
+		if _modal_panel.get_parent() == _hud:
+			_hud.move_child(_modal_panel, -1)
+		_modal_panel.visible = true
 	_rebuild_modal()
 
 
@@ -1794,6 +2106,9 @@ func _close_modal() -> void:
 	get_tree().paused = false
 	_player.input_blocked = false
 	if _modal_panel: _modal_panel.visible = false
+	if _bc_box: _bc_box.visible = true
+	if _in_title and _title_overlay:
+		_title_overlay.visible = true
 	_on_combo_changed(_player._hit_combo_count)
 
 
@@ -1808,7 +2123,10 @@ func _rebuild_modal() -> void:
 			_modal_body.add_child(body)
 			for opt in _dialogue_data.get("options", []):
 				var b := Button.new()
-				b.text = opt["label"]
+				var opt_lbl := String(opt["label"])
+				b.text = _strip_desktop_keycaps(opt_lbl) if _is_touch_active() else opt_lbl
+				b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				b.custom_minimum_size.y = 46
 				var act: String = String(opt.get("action", "close"))
 				var reply_txt: String = String(opt.get("reply", ""))
 				b.pressed.connect(func() -> void:
@@ -1843,75 +2161,6 @@ func _rebuild_modal() -> void:
 						_rebuild_modal()
 				)
 				_modal_body.add_child(b)
-		"settings":
-			_modal_title.text = "Settings — Controls, Feel & Audio"
-			var shake_row := HBoxContainer.new()
-			var shake_lbl := Label.new()
-			shake_lbl.text = "Screen Shake:"
-			shake_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			shake_row.add_child(shake_lbl)
-			for mode in [["Off", false, 0.0], ["50%", true, 0.5], ["100%", true, 1.0]]:
-				var sb := Button.new()
-				sb.text = mode[0]
-				var cur_en := bool(_settings.get("shake_enabled", true))
-				var cur_sc := float(_settings.get("shake_scale", 1.0))
-				sb.disabled = (cur_en == bool(mode[1]) and absf(cur_sc - float(mode[2])) < 0.05)
-				var en: bool = bool(mode[1])
-				var sc: float = float(mode[2])
-				sb.pressed.connect(func() -> void:
-					_settings["shake_enabled"] = en
-					_settings["shake_scale"] = sc
-					_apply_settings()
-					_save_progress()
-					_rebuild_modal()
-				)
-				shake_row.add_child(sb)
-			_modal_body.add_child(shake_row)
-
-			var aim_chk := CheckBox.new()
-			aim_chk.text = "Soft Lock-On / Aim Assist (Ranged & Skills)"
-			aim_chk.button_pressed = bool(_settings.get("aim_assist", true))
-			aim_chk.toggled.connect(func(v: bool) -> void:
-				_settings["aim_assist"] = v
-				_apply_settings()
-				_save_progress()
-			)
-			_modal_body.add_child(aim_chk)
-
-			for ch in [
-				["Music", "music_vol", "music_muted"],
-				["SFX", "sfx_vol", "sfx_muted"],
-				["Ambient", "amb_vol", "amb_muted"],
-			]:
-				var row := HBoxContainer.new()
-				var lbl := Label.new()
-				lbl.text = "%s Volume" % ch[0]
-				lbl.custom_minimum_size = Vector2(140, 0)
-				row.add_child(lbl)
-				var slider := HSlider.new()
-				slider.min_value = 0.0
-				slider.max_value = 1.0
-				slider.step = 0.05
-				slider.value = float(_settings.get(ch[1], 0.75))
-				slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				var vk: String = String(ch[1])
-				slider.value_changed.connect(func(val: float) -> void:
-					_settings[vk] = val
-					_apply_settings()
-					_save_progress()
-				)
-				row.add_child(slider)
-				var mute_cb := CheckBox.new()
-				mute_cb.text = "Mute"
-				mute_cb.button_pressed = bool(_settings.get(ch[2], false))
-				var mk: String = String(ch[2])
-				mute_cb.toggled.connect(func(m: bool) -> void:
-					_settings[mk] = m
-					_apply_settings()
-					_save_progress()
-				)
-				row.add_child(mute_cb)
-				_modal_body.add_child(row)
 		"codex":
 			_modal_title.text = "Story Codex & Lore  (%d / %d)" % [quest_mgr.codex_unlocked.size(), StoryDataScript.LORE_ENTRIES.size()]
 			for lid in StoryDataScript.LORE_ENTRIES.keys():
@@ -1923,6 +2172,7 @@ func _rebuild_modal() -> void:
 					_modal_body.add_child(lbl)
 				else:
 					var locked := Label.new()
+					locked.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 					locked.text = "\n[Undiscovered Note]  —  %s" % String(entry.get("hint", "Explore Ashen-Oath"))
 					locked.modulate = Color(0.58, 0.60, 0.68)
 					_modal_body.add_child(locked)
@@ -1930,6 +2180,7 @@ func _rebuild_modal() -> void:
 			_modal_title.text = "Multi-Class Skill Trees  (SP: %d | Oath Shards: %d)" % [_player.multiclass.skill_points, _player.multiclass.oath_shards]
 			var rbtn := Button.new()
 			rbtn.text = "Free Respec All Points"
+			rbtn.custom_minimum_size.y = 44
 			rbtn.pressed.connect(func() -> void:
 				_player.multiclass.respec()
 				_player.recompute_stats(false)
@@ -1946,6 +2197,7 @@ func _rebuild_modal() -> void:
 				if not unlocked:
 					var ubtn := Button.new()
 					ubtn.text = "Unlock %s (1 Oath Shard)" % t["name"]
+					ubtn.custom_minimum_size.y = 44
 					ubtn.disabled = _player.multiclass.oath_shards < 1
 					ubtn.pressed.connect(func() -> void:
 						_player.multiclass.unlock_tree(tree_id)
@@ -1958,9 +2210,12 @@ func _rebuild_modal() -> void:
 					var sid: String = skill["id"]
 					var rank: int = int(_player.multiclass.invested_ranks.get(sid, 0))
 					var max_rank: int = int(skill.get("max_rank", 5))
-					var srow := HBoxContainer.new()
+					var sbox := VBoxContainer.new()
+					sbox.add_theme_constant_override("separation", 4)
 					var btn := Button.new()
 					btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+					btn.custom_minimum_size.y = 46
 					btn.text = "%s (Rank %d/%d)%s — %s" % [skill["name"], rank, max_rank, " [MAX]" if rank >= max_rank else "", skill["desc"]]
 					btn.disabled = (not unlocked) or (rank >= max_rank) or (_player.multiclass.skill_points < 1)
 					btn.pressed.connect(func() -> void:
@@ -1970,11 +2225,18 @@ func _rebuild_modal() -> void:
 						_save_progress()
 						_rebuild_modal()
 					)
-					srow.add_child(btn)
+					sbox.add_child(btn)
 					if skill["type"] == "active" and rank > 0:
+						var eq_row := HBoxContainer.new()
+						eq_row.add_theme_constant_override("separation", 6)
+						var eq_lbl := Label.new()
+						eq_lbl.text = "Equip Slot:"
+						eq_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+						eq_row.add_child(eq_lbl)
 						for slot_i in range(4):
 							var sbtn := Button.new()
-							sbtn.text = "[%d]" % (slot_i + 1)
+							sbtn.text = str(slot_i + 1) if _is_touch_active() else "[%d]" % (slot_i + 1)
+							sbtn.custom_minimum_size = Vector2(56, 42)
 							var eq_here: bool = (_player.multiclass.active_bar[slot_i] == sid)
 							sbtn.disabled = eq_here
 							var chosen_slot := slot_i
@@ -1984,8 +2246,9 @@ func _rebuild_modal() -> void:
 								_save_progress()
 								_rebuild_modal()
 							)
-							srow.add_child(sbtn)
-					_modal_body.add_child(srow)
+							eq_row.add_child(sbtn)
+						sbox.add_child(eq_row)
+					_modal_body.add_child(sbox)
 		"inventory":
 			_modal_title.text = "Forge, Gear & Gems  (Gold: %d | Bag: %d/%d)" % [_player.loot.gold, _player.loot.inventory.size(), _player.loot.max_bag_slots]
 			var inv := VBoxContainer.new()
@@ -2010,11 +2273,14 @@ func _rebuild_modal() -> void:
 			)
 			sm.quit_to_title_requested.connect(func() -> void:
 				_close_modal()
+				_reset_touch_and_pinch()
 				_in_title = true
 				_player.input_blocked = true
 				_cam.orbit_title = true
 				_hud_root.visible = false
 				_title_overlay.visible = true
+				_set_training_dummy_labels_visible(false)
+				_apply_safe_area()
 			)
 			_modal_body.add_child(sm)
 		"map":

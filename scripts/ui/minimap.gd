@@ -130,7 +130,7 @@ func _draw() -> void:
 		for gy in range(GRID_RES):
 			for gx in range(GRID_RES):
 				if _is_cell_revealed(gx, gy):
-					draw_rect(Rect2(Vector2(gx * cw18, gy * ch18), Vector2(cw18 + 0.5, ch18 + 0.5)), Color(0.11, 0.12, 0.20, 0.90), true)
+					draw_rect(Rect2(Vector2(gx * cw18, gy * ch18), Vector2(cw18 + 0.5, ch18 + 0.5)), Color(0.16, 0.17, 0.27, 0.92), true)
 	else:
 		var cw := inner_w / float(FOG_GRID)
 		var ch := inner_h / float(FOG_GRID)
@@ -140,13 +140,13 @@ func _draw() -> void:
 				continue
 			for gx in range(FOG_GRID):
 				if (row_mask & (1 << gx)) != 0:
-					draw_rect(Rect2(pad + float(gx) * cw, pad + float(gz) * ch, cw + 0.6, ch + 0.6), Color(0.16, 0.15, 0.22, 0.92), true)
+					draw_rect(Rect2(pad + float(gx) * cw, pad + float(gz) * ch, cw + 0.6, ch + 0.6), Color(0.18, 0.17, 0.26, 0.94), true)
 
 	var c := size * 0.5
 	draw_line(Vector2(c.x, 4), Vector2(c.x, size.y - 4), Color(1, 1, 1, 0.07), 1.0)
 	draw_line(Vector2(4, c.y), Vector2(size.x - 4, c.y), Color(1, 1, 1, 0.07), 1.0)
 	draw_rect(rect.grow(-2.0), Color(0.32, 0.34, 0.48, 0.45), false, 1.0)
-	draw_rect(rect, Color(0.78, 0.60, 0.26, 0.92), false, 2.0)
+	draw_rect(rect, Color(0.84, 0.66, 0.30, 0.96), false, 2.0)
 
 	for p in portal_dots:
 		if is_pos_explored(p) or player_pos.distance_to(p) <= 18.0:
@@ -168,20 +168,23 @@ func _draw() -> void:
 			continue
 		var col := Color(0.95, 0.24, 0.26)
 		var r := 3.0
+		var ep := _to_map(epos)
 		if is_boss:
 			col = Color(1.0, 0.16, 0.36, 0.82 + 0.18 * shimmer)
 			r = 5.6
+			draw_circle(ep, r + 1.1, Color(0.05, 0.02, 0.04, 0.88))
 		elif bool(ed.get("spectral", false)):
 			col = Color(0.68, 0.36, 1.0)
-		draw_circle(_to_map(epos), r, col)
+		draw_circle(ep, r, col)
 
 	if show_companion:
 		draw_circle(_to_map(companion_pos), 3.4, Color(0.27, 0.83, 0.51))
 
 	var pp := _to_map(player_pos)
+	draw_circle(pp, 5.2, Color(0.02, 0.02, 0.04, 0.90))
 	draw_circle(pp, 4.2, Color(0.98, 0.88, 0.45))
-	var fwd := Vector2(sin(player_yaw), cos(player_yaw)) * 7.5
-	draw_line(pp, pp + fwd, Color(1, 1, 1), 2.0)
+	var fwd := Vector2(sin(player_yaw), cos(player_yaw)) * 8.0
+	draw_line(pp, pp + fwd, Color(1, 1, 1), 2.2)
 
 
 func _to_map(wp: Vector3) -> Vector2:

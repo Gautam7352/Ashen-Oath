@@ -64,8 +64,13 @@ func zoom_punch(amount: float = 0.25) -> void:
 	_zoom_punch = clampf(amount, 0.0, 0.45)
 
 
+func reset_pinch_touches() -> void:
+	_pinch_touches.clear()
+	_prev_pinch_dist = 0.0
+
+
 func _unhandled_input(event: InputEvent) -> void:
-	if orbit_title or not zoom_enabled:
+	if orbit_title or not zoom_enabled or (get_tree() != null and get_tree().paused):
 		return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP:

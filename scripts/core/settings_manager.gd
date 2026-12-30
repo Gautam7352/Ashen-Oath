@@ -67,8 +67,10 @@ func set_val(key: String, value) -> void:
 			value = clampf(float(value), 0.35, 1.0)
 		"touch_scale":
 			value = clampf(float(value), 0.75, 1.35)
-		"damage_number_scale", "font_scale":
+		"damage_number_scale":
 			value = clampf(float(value), 0.75, 1.40)
+		"font_scale":
+			value = clampf(float(value), 0.85, 1.40)
 		"vol_master", "vol_music", "vol_sfx", "vol_ambient":
 			value = clampf(float(value), 0.0, 1.0)
 		"fps_cap":
@@ -79,13 +81,21 @@ func set_val(key: String, value) -> void:
 	changed.emit(key, value)
 
 
+static func is_touch_device() -> bool:
+	if OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios"):
+		return true
+	if DisplayServer.get_name() == "headless":
+		return false
+	return DisplayServer.is_touchscreen_available()
+
+
 func should_show_touch_hud() -> bool:
 	var ov := String(data.get("touch_hud_override", "auto"))
 	if ov == "on":
 		return true
 	if ov == "off":
 		return false
-	return OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios") or String(data.get("control_mode", "pc")) != "pc"
+	return is_touch_device() or String(data.get("control_mode", "pc")) != "pc"
 
 
 func save_to_disk(path: String = DEFAULT_PATH) -> bool:

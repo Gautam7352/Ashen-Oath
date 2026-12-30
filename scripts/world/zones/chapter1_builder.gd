@@ -139,8 +139,8 @@ static func _build_graveyard(h: Node3D) -> void:
 	h._make_lantern_light(c + Vector3(4.5, 2.4, 22.0), Color(1.0, 0.72, 0.28), 2.8, 14.0, false)
 	_crate(h, c + Vector3(6.5, 0, 20.5), false)
 	_crate(h, c + Vector3(7.6, 0, 20.8), true)
-	_enemy(h, "gy_entry_1", "Grave Stalker", "skeleton_rogue", "courtyard", c + Vector3(-3.0, 1.0, 16.0), 95, 35.0, 12.0, false, false, false, false, "", 11, 44, 24)
-	_enemy(h, "gy_entry_2", "Crypt Skeleton", "skeleton", "courtyard", c + Vector3(3.5, 1.0, 15.0), 115, 45.0, 20.0, false, false, false, false, "", 12, 48, 25)
+	_enemy(h, "gy_entry_1", "Grave Stalker", "skeleton_rogue", "courtyard", c + Vector3(-3.2, 1.0, 10.5), 95, 35.0, 12.0, false, false, false, false, "", 11, 44, 24)
+	_enemy(h, "gy_entry_2", "Crypt Skeleton", "skeleton", "courtyard", c + Vector3(3.5, 1.0, 9.5), 115, 45.0, 20.0, false, false, false, false, "", 12, 48, 25)
 
 	# ---- CENTRAL CROSSROADS & SECRET #2: THE HUNGRY WELL (distinct mossy stone well visual!) ----
 	_build_well_visual(h, c + Vector3(-4.8, 0, 1.5))

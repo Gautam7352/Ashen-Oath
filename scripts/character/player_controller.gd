@@ -120,6 +120,7 @@ var _buffered_skill_timer: float = 0.0
 var _buffered_interact_timer: float = 0.0
 var _buffered_inputs_fired: int = 0
 var _prev_skill_keys: Array[bool] = [false, false, false, false]
+var _prev_attack_key_j: bool = false
 var _last_mouse_move_msec: int = -10000
 
 var _takedown_target: Node3D = null
@@ -165,6 +166,10 @@ func _exit_tree() -> void:
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
+		if event.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if input_adapter != null and input_adapter.mode != "pc":
+			return
 		_last_mouse_move_msec = Time.get_ticks_msec()
 
 
@@ -265,11 +270,24 @@ func recompute_stats(refill_vitals: bool = false) -> void:
 	_emit_hud()
 
 
+func _is_attack_held() -> bool:
+	if input_adapter != null and input_adapter.touch_attack_held:
+		return true
+	if input_adapter != null and input_adapter.mode != "pc":
+		return Input.is_key_pressed(KEY_J)
+	return Input.is_action_pressed("attack")
+
+
 func _capture_buffered_inputs() -> void:
 	if Input.is_action_just_pressed("dodge"):
 		_buffered_dodge_timer = INPUT_BUFFER_TTL
-	if Input.is_action_just_pressed("attack"):
+	var key_j_pressed: bool = Input.is_key_pressed(KEY_J)
+	if input_adapter != null and input_adapter.mode != "pc":
+		if key_j_pressed and not _prev_attack_key_j:
+			_buffered_attack_timer = INPUT_BUFFER_TTL
+	elif Input.is_action_just_pressed("attack"):
 		_buffered_attack_timer = INPUT_BUFFER_TTL
+	_prev_attack_key_j = key_j_pressed
 	if Input.is_action_just_pressed("interact"):
 		_buffered_interact_timer = INPUT_BUFFER_TTL
 	for i in range(SKILL_KEYS.size()):
@@ -288,6 +306,7 @@ func _clear_input_buffers() -> void:
 	_buffered_skill_slot = -1
 	_buffered_skill_timer = 0.0
 	_buffered_interact_timer = 0.0
+	_prev_attack_key_j = false
 	for i in range(_prev_skill_keys.size()):
 		_prev_skill_keys[i] = false
 
@@ -448,14 +467,14 @@ func _physics_process(delta: float) -> void:
 		else:
 			_aim_toward_cursor_or_lock(attack_range + 4.5)
 		perform_attack()
-		if Input.is_action_pressed("attack") or input_adapter.touch_attack_held:
+		if _is_attack_held():
 			_is_charging = true
 			_charge_time = 0.0
 			_charge_windup_shown = false
 			_charge_ready_notified = false
 
 	if _is_charging:
-		if (Input.is_action_pressed("attack") or input_adapter.touch_attack_held) and not _is_dodging and _takedown_timer <= 0.0:
+		if _is_attack_held() and not _is_dodging and _takedown_timer <= 0.0:
 			_charge_time += delta
 			charge_progress.emit(clampf(_charge_time / CHARGE_READY_THRESHOLD, 0.0, 1.0))
 			if _charge_time >= CHARGE_WINDUP_THRESHOLD and not _charge_windup_shown:
@@ -1022,6 +1041,8 @@ func grant_xp_and_gold(xp_amt: int, gold_amt: int) -> void:
 
 
 func _is_mouse_aim_active() -> bool:
+	if input_adapter != null and input_adapter.mode != "pc":
+		return false
 	return (Time.get_ticks_msec() - _last_mouse_move_msec) <= MOUSE_AIM_ACTIVE_MSEC
 
 
